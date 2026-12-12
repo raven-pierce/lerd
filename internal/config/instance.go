@@ -95,7 +95,9 @@ func (i Instance) WorktreeDomain(branch string) string {
 	return branch + "." + i.PrimaryDomain()
 }
 
-var instanceNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,48}[a-z0-9])?$`)
+// InstanceNamePattern is the shape of an instance name, a DNS label; a caller
+// taking a name from a request matches it where it enters, as a path guard.
+var InstanceNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,48}[a-z0-9])?$`)
 
 var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -103,7 +105,7 @@ var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // group label or a sanitized branch has, so it is safe in a domain, a unit name
 // and a file name.
 func ValidateInstanceName(name string) error {
-	if !instanceNamePattern.MatchString(name) {
+	if !InstanceNamePattern.MatchString(name) {
 		return fmt.Errorf("instance name %q is not a valid host label (use lowercase letters, digits and hyphens)", name)
 	}
 	return nil

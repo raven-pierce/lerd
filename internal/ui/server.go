@@ -4711,6 +4711,12 @@ func handleSiteAction(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, SiteActionResponse{Error: "name parameter required"})
 			return
 		}
+		// The name ends up in unit and file names. Matched here, where it enters,
+		// so the check guards every path built from it rather than one deep below.
+		if !config.InstanceNamePattern.MatchString(name) {
+			writeJSON(w, SiteActionResponse{Error: config.ValidateInstanceName(name).Error()})
+			return
+		}
 		if action == "instance:add" {
 			// Streamed like a branch switch: the add runs the instance's setup and
 			// migrations, which can take minutes, and reports through the feedback
@@ -4998,6 +5004,11 @@ func handleSiteAction(w http.ResponseWriter, r *http.Request) {
 				// ?instance=<name> targets that instance's copy, as lerd worker -i
 				// does, in the worktree ?branch= names when set.
 				if instance := r.URL.Query().Get("instance"); instance != "" {
+					// It names the unit started or stopped, so it is matched where it enters.
+					if !config.InstanceNamePattern.MatchString(instance) {
+						writeJSON(w, SiteActionResponse{Error: config.ValidateInstanceName(instance).Error()})
+						return
+					}
 					targetPath := resolveSitePath(site, branch)
 					if targetPath == "" {
 						writeJSON(w, SiteActionResponse{Error: "unknown worktree branch"})

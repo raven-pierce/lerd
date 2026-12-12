@@ -181,3 +181,38 @@ func TestFeedbackStreams_anAddAndARuntimeSwitchRefuseEachOther(t *testing.T) {
 		t.Fatalf("the switch should still finish: %s, applied %v", body, applied)
 	}
 }
+
+// An instance name from a request is refused before anything is built from it,
+// since it ends up in unit and file names.
+func TestInstanceActions_refuseAMalformedNameWhereItEnters(t *testing.T) {
+	instanceActionSite(t)
+	prevAdd, prevRemove, prevStart, prevStop := addInstanceFn, removeInstanceFn, startInstanceWorkerFn, stopInstanceWorkerFn
+	t.Cleanup(func() {
+		addInstanceFn, removeInstanceFn, startInstanceWorkerFn, stopInstanceWorkerFn = prevAdd, prevRemove, prevStart, prevStop
+	})
+	var calls []string
+	addInstanceFn = func(_ *config.Site, name string, _ config.InstanceConfig) error {
+		calls = append(calls, "add "+name)
+		return nil
+	}
+	removeInstanceFn = func(_ *config.Site, name string) error { calls = append(calls, "remove "+name); return nil }
+	startInstanceWorkerFn = func(_ *config.Site, _, instance, _ string, _ map[string]string) error {
+		calls = append(calls, "start "+instance)
+		return nil
+	}
+	stopInstanceWorkerFn = func(_ *config.Site, _, instance, _ string) error { calls = append(calls, "stop "+instance); return nil }
+
+	for _, url := range []string{
+		"/api/sites/acme.test/instance:add?name=..%2Fx",
+		"/api/sites/acme.test/instance:remove?name=..%2Fx",
+		"/api/sites/acme.test/worker:queue:start?instance=..%2Fx",
+		"/api/sites/acme.test/worker:queue:stop?instance=EU",
+	} {
+		if res := postSiteAction(t, url); res.OK || !strings.Contains(res.Error, "not a valid host label") {
+			t.Errorf("%s: want the name refused, got %+v", url, res)
+		}
+	}
+	if len(calls) != 0 {
+		t.Errorf("nothing should run for a malformed name, ran %v", calls)
+	}
+}
