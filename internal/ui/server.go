@@ -4722,13 +4722,15 @@ func handleSiteAction(w http.ResponseWriter, r *http.Request) {
 			// migrations, which can take minutes, and reports through the feedback
 			// package, so it refuses in the stream while another handler holds it.
 			inst := config.InstanceConfig{DB: config.ProjectDB{Database: r.URL.Query().Get("database")}}
+			// A copy taken after the match, so the closure reads the checked name.
+			checked := name
 			streamSteps(w, func(out io.Writer) (string, error) {
 				if !feedbackStreaming.CompareAndSwap(false, true) {
 					return "", errors.New(errFeedbackBusy)
 				}
 				defer feedbackStreaming.Store(false)
 				defer feedback.Redirect(out)()
-				return "", addInstanceFn(site, name, inst)
+				return "", addInstanceFn(site, checked, inst)
 			})
 			return
 		}
