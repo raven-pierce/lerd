@@ -1993,6 +1993,8 @@ Runs on demo as phase 5 leaves it, on MySQL. It adds the instances `eu` and
 - [ ] After a `lerd instance add` that failed, adding another instance still
       leaves the failed one unserved
 - [ ] The site answers **200** after all of it
+- [ ] From another address without full access, the dashboard's instance add
+      and remove answer **403** and leave `.lerd.yaml` as it was
 
 ## Sign-off
 

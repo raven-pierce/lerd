@@ -297,4 +297,20 @@ lerd instance remove zz </dev/null >/dev/null 2>&1
 mysql_q "DROP DATABASE IF EXISTS \`${name//./_}_yy\`; DROP DATABASE IF EXISTS \`${name//./_}_zz\`"
 cp /tmp/lerd-vm-pending.yaml .lerd.yaml && rm -f /tmp/lerd-vm-pending.yaml
 lerd link </dev/null >/dev/null 2>&1
+# The guest calls lerd-ui at its own LAN address, so the request is not from
+# loopback: without full access the host-action gate refuses before any auth.
+lan_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1)}')
+remote_instance() {
+	local before
+	before=$(md5sum .lerd.yaml)
+	curl -s --max-time 30 -X POST -H 'X-Lerd-CSRF: 1' "http://$lan_ip:7073/api/sites/$host/instance:$1?name=$2"
+	[ "$(md5sum .lerd.yaml)" = "$before" ] && echo "lerd.yaml unchanged"
+}
+if [ -n "$lan_ip" ]; then
+	lerd remote-control full-access off </dev/null >/dev/null 2>&1
+	check_out "19.33 a remote session without full access cannot add an instance" 'only available from the lerd host.*lerd\.yaml unchanged' remote_instance add vmremote
+	check_out "19.33 [partial] nor remove one" 'only available from the lerd host.*lerd\.yaml unchanged' remote_instance remove eu
+else
+	skip "19.33 a remote session without full access cannot add an instance" "the guest has no LAN address"
+fi
 expect_200 19.32 "$scheme://$host/"
