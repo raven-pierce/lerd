@@ -269,4 +269,32 @@ else
 		skip "$c" "the native PHP runtime is macOS only"
 	done
 fi
-expect_200 19.31 "$scheme://$host/"
+# A failed add stays unserved when adding another instance rewrites the vhosts,
+# and on the watcher's pass after it, since each reads the record in the registry.
+cp .lerd.yaml /tmp/lerd-vm-pending.yaml
+cat >database/migrations/2099_01_01_000000_vm_fail.php <<'PHP'
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        if (getenv('LERD_INSTANCE') === 'zz') {
+            throw new RuntimeException('vm: failing the add');
+        }
+    }
+};
+PHP
+lerd instance add zz </dev/null >/dev/null 2>&1
+rm -f database/migrations/2099_01_01_000000_vm_fail.php
+lerd instance add yy </dev/null >/dev/null 2>&1
+sleep 3
+check "19.31 after a failed lerd instance add, adding another instance still leaves the failed one unserved" bash -c "ls ~/.local/share/lerd/nginx/conf.d | grep -q 'instance-yy' && ! ls ~/.local/share/lerd/nginx/conf.d | grep -q 'instance-zz'"
+lerd instance remove yy </dev/null >/dev/null 2>&1
+lerd instance remove zz </dev/null >/dev/null 2>&1
+mysql_q "DROP DATABASE IF EXISTS \`${name//./_}_yy\`; DROP DATABASE IF EXISTS \`${name//./_}_zz\`"
+cp /tmp/lerd-vm-pending.yaml .lerd.yaml && rm -f /tmp/lerd-vm-pending.yaml
+lerd link </dev/null >/dev/null 2>&1
+expect_200 19.32 "$scheme://$host/"

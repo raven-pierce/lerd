@@ -1027,3 +1027,31 @@ func TestInstanceDatabaseFor_worktreeActsAsTheCheckout(t *testing.T) {
 		t.Errorf("main = %q, %v; want acme_eu", db, err)
 	}
 }
+
+// A pending instance outlives a fresh read, as a restarted watcher makes, and a
+// full-record write from a copy of the site loaded before it was marked.
+func TestPendingInstance_outlivesARestartAndAStaleWrite(t *testing.T) {
+	setConfigDir(t)
+	if err := AddSite(Site{Name: "acme", Domains: []string{"acme.test"}, Path: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := FindSite("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkInstancePending("acme", "eu", []string{"migrate", "seed"}); err != nil {
+		t.Fatal(err)
+	}
+	stale.Secured = true
+	if err := AddSite(*stale); err != nil {
+		t.Fatal(err)
+	}
+	invalidateSitesCache()
+	got, err := FindSite("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Secured || !slices.Equal(got.PendingInstances["eu"], []string{"migrate", "seed"}) {
+		t.Errorf("secured = %v, pending = %v; want the write kept and eu pending on migrate and seed", got.Secured, got.PendingInstances)
+	}
+}

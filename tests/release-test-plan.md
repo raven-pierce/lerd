@@ -1990,6 +1990,8 @@ Runs on demo as phase 5 leaves it, on MySQL. It adds the instances `eu` and
       `lerd artisan -i eu` runs as eu
 - [ ] On the native runtime, an instance's queue worker runs as that instance
 - [ ] On the native runtime, an `env_provider` is still refused
+- [ ] After a `lerd instance add` that failed, adding another instance still
+      leaves the failed one unserved
 - [ ] The site answers **200** after all of it
 
 ## Sign-off

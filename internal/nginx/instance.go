@@ -14,12 +14,19 @@ import (
 	gitpkg "github.com/geodro/lerd/internal/git"
 )
 
-// servedInstances is the site's instances, or none when it declares none or
-// lerd refused them, which the link summary has already reported.
+// servedInstances is the site's instances less those still pending their setup,
+// or none when it declares none or lerd refused them, as the link summary said.
 func servedInstances(site config.Site) []config.Instance {
 	insts, err := site.Instances()
 	if err != nil {
 		return nil
+	}
+	// The registry's record, not the caller's copy, which may predate a mark.
+	if reg, err := config.FindSite(site.Name); err == nil {
+		insts = slices.DeleteFunc(insts, func(i config.Instance) bool {
+			_, pending := reg.PendingInstances[i.Name]
+			return pending
+		})
 	}
 	return insts
 }

@@ -342,6 +342,89 @@ func (i Instance) RunsWorker(name string) bool {
 	return slices.Contains(i.Workers, name)
 }
 
+// NewInstanceSetup is the setup a new instance runs before lerd serves it, the
+// definition's default per_instance steps.
+func (s *Site) NewInstanceSetup() []FrameworkSetupCmd {
+	name := s.Framework
+	if name == "" {
+		name, _ = DetectFrameworkForDir(s.Path)
+	}
+	fw, ok := GetFrameworkForDir(name, s.Path)
+	if !ok {
+		return nil
+	}
+	return fw.SetupSteps(s.Path, SetupNewInstance)
+}
+
+// MarkInstancePending records the setup steps the site's instance must pass
+// before lerd serves it, or clears the record when there are none.
+func MarkInstancePending(site, instance string, steps []string) error {
+	return editPendingInstances(site, func(p map[string][]string) {
+		if len(steps) == 0 {
+			delete(p, instance)
+			return
+		}
+		p[instance] = slices.Clone(steps)
+	})
+}
+
+// InstanceStepPassed records that the site's pending instance passed a setup
+// step, and reports whether that was the last one it needed.
+func InstanceStepPassed(site, instance, step string) (ready bool, err error) {
+	err = editPendingInstances(site, func(p map[string][]string) {
+		left, pending := p[instance]
+		if !pending {
+			return
+		}
+		if left = slices.DeleteFunc(left, func(s string) bool { return s == step }); len(left) > 0 {
+			p[instance] = left
+			return
+		}
+		delete(p, instance)
+		ready = true
+	})
+	return ready, err
+}
+
+// KeepPendingInstances drops the record of each pending instance the site no
+// longer declares, so one declared again later starts over.
+func KeepPendingInstances(site string, declared []string) error {
+	return editPendingInstances(site, func(p map[string][]string) {
+		maps.DeleteFunc(p, func(name string, _ []string) bool { return !slices.Contains(declared, name) })
+	})
+}
+
+// editPendingInstances rewrites only the site's pending instances under the
+// write lock; an unregistered site has no vhosts to keep an instance out of.
+func editPendingInstances(site string, edit func(map[string][]string)) error {
+	unlock, err := lockSites()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	reg, err := loadSitesFresh()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(reg.Sites, func(s Site) bool { return s.Name == site })
+	if i < 0 {
+		return nil
+	}
+	p := cloneWorkerMap(reg.Sites[i].PendingInstances)
+	if p == nil {
+		p = map[string][]string{}
+	}
+	edit(p)
+	if maps.EqualFunc(p, reg.Sites[i].PendingInstances, slices.Equal) {
+		return nil
+	}
+	if len(p) == 0 {
+		p = nil
+	}
+	reg.Sites[i].PendingInstances = p
+	return SaveSites(reg)
+}
+
 // RunSetupStep calls run once for the checkout, with no instance, or for a
 // per_instance step of an app with instances once as each instance; each is
 // tried, so one failing does not skip the rest, and their failures are joined.
@@ -686,7 +769,19 @@ func (s *Site) AddInstance(name string, inst InstanceConfig) error {
 	if err := s.instanceUnitsFree(all, s.worktreeCheckouts(), s.otherSitesUnits(false), true); err != nil {
 		return err
 	}
-	return SaveProjectConfig(s.Path, cfg)
+	var steps []string
+	for _, sc := range s.NewInstanceSetup() {
+		steps = append(steps, sc.Label)
+	}
+	// Recorded first, so no process that writes vhosts serves it before its setup.
+	if err := MarkInstancePending(s.Name, name, steps); err != nil {
+		return err
+	}
+	if err := SaveProjectConfig(s.Path, cfg); err != nil {
+		_ = MarkInstancePending(s.Name, name, nil)
+		return err
+	}
+	return nil
 }
 
 // InstanceDomainsFree refuses an instance whose domain a site serves, its own

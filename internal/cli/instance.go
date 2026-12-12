@@ -222,13 +222,32 @@ func instanceAdded(site *config.Site, name string) {
 // by default, such as a migration, as the new instance.
 func runInstanceSetup(site *config.Site, name string) error {
 	tplCtx := sitetpl.ForSite(site)
-	for _, sc := range frameworkForSetup(site, site.Path).SetupSteps(site.Path, config.SetupNewInstance) {
+	for _, sc := range site.NewInstanceSetup() {
 		feedback.Line(sc.Label)
 		if err := runSetupStepAs(site.Path, sitetpl.Apply(sc.Command, tplCtx), name); err != nil {
 			return fmt.Errorf("%s: %w", sc.Label, err)
 		}
+		if _, err := config.InstanceStepPassed(site.Name, name, sc.Label); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// forgetUndeclaredPending drops the pending record of each instance the site's
+// .lerd.yaml no longer declares. A refused set is left alone.
+func forgetUndeclaredPending(site *config.Site) {
+	insts, err := site.Instances()
+	if err != nil {
+		return
+	}
+	names := make([]string, 0, len(insts))
+	for _, inst := range insts {
+		names = append(names, inst.Name)
+	}
+	if err := config.KeepPendingInstances(site.Name, names); err != nil {
+		feedback.Warn("%v", err)
+	}
 }
 
 // instancesAppliedFn is activityping.InstancesApplied; a seam for tests.
@@ -455,6 +474,7 @@ func instanceRemoved(site *config.Site, name string, listed []string) {
 		}
 	}
 	dropInstanceEnv(site.Name, keep)
+	forgetUndeclaredPending(site)
 	stopInstanceWorkers(site, name, listed)
 }
 
@@ -598,6 +618,7 @@ func (w *InstanceWatch) Adopt(siteName, name string) {
 // the refusal, so lerd keeps serving what it served.
 func (w *InstanceWatch) Apply(site *config.Site) (bool, error) {
 	was, now, changed := w.swap(site, true)
+	forgetUndeclaredPending(site)
 	// A copy a worktree missed, such as one its service was down for, is made now.
 	ensureWorktreeInstanceDBs(site)
 	if !changed {
