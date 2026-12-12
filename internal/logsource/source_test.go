@@ -308,3 +308,25 @@ func TestWorkerSources_readsEachInstancesValues(t *testing.T) {
 		t.Fatalf("sources = %v, want %v", got, want)
 	}
 }
+
+// A worktree runs its own copy of a per-instance worker for each instance, so
+// each copy is a source, read from the unit named for the worktree's checkout.
+func TestWorkerSources_aWorktreeListsItsInstanceCopies(t *testing.T) {
+	_, sitePath := seedSite(t)
+	wtPath := seedWorktree(t, sitePath)
+	for _, dir := range []string{sitePath, wtPath} {
+		if err := os.WriteFile(filepath.Join(dir, ".lerd.yaml"), []byte("workers:\n  - queue\ninstances:\n  eu: {}\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	site := resolveSite("", wtPath)
+	fw := &config.Framework{Workers: map[string]config.FrameworkWorker{"queue": {Command: "php artisan queue:work"}}}
+	got := map[string]string{}
+	for _, s := range workerSources(site, fw) {
+		got[s.Name] = s.Locator
+	}
+	want := map[string]string{"worker:queue@eu": config.WorktreeInstanceWorkerUnit("queue", "myapp", "eu", filepath.Base(wtPath))}
+	if !maps.Equal(got, want) {
+		t.Fatalf("sources = %v, want %v", got, want)
+	}
+}

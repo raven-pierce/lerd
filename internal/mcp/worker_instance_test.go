@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -157,4 +158,51 @@ func TestExecSetup_perInstanceRunsAsEachInstance(t *testing.T) {
 	if got != want {
 		t.Errorf("podman ran:\n%s\nwant:\n%s", got, want)
 	}
+}
+
+// worker list on a branch reports each instance's copy in that worktree, named
+// for its checkout, as the worktree's own unit never runs either.
+func TestWorkerList_onABranchReportsTheWorktreesInstanceCopies(t *testing.T) {
+	dir := siteWithTunableQueue(t)
+	if err := os.WriteFile(filepath.Join(dir, ".lerd.yaml"), []byte("framework: tinyfw\nworkers: [queue]\ninstances:\n  eu: {}\n  us: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(t.TempDir(), "shop-feat")
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"},
+		{"worktree", "add", "-q", "-b", "feat", wt},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	euCopy := config.WorktreeInstanceWorkerUnit("queue", "shop", "eu", "shop-feat")
+	prev := podman.UnitLifecycle
+	t.Cleanup(func() { podman.UnitLifecycle = prev })
+	podman.UnitLifecycle = instanceStatusLifecycle{active: map[string]bool{euCopy: true}}
+
+	res, _ := execWorkerList(map[string]any{"site": "shop", "branch": "feat"})
+	var workers []struct {
+		Name      string `json:"name"`
+		Running   bool   `json:"running"`
+		Instances []struct {
+			Name    string `json:"name"`
+			Unit    string `json:"unit"`
+			Running bool   `json:"running"`
+		} `json:"instances"`
+	}
+	if err := json.Unmarshal([]byte(mcpText(t, res)), &workers); err != nil {
+		t.Fatalf("decoding worker list: %v", err)
+	}
+	for _, w := range workers {
+		if w.Name != "queue" {
+			continue
+		}
+		if !w.Running || len(w.Instances) != 2 || w.Instances[0].Unit != euCopy || !w.Instances[0].Running || w.Instances[1].Running {
+			t.Errorf("queue = %+v, want running from eu's worktree copy %s, with eu and us listed", w, euCopy)
+		}
+		return
+	}
+	t.Fatalf("queue not listed: %s", mcpText(t, res))
 }

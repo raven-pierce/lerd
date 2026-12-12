@@ -234,8 +234,8 @@ func siteSources(site *config.Site) []Source {
 }
 
 // workerSources lists the project's worker units. A worker its instances run
-// is listed once for each instance its values allow, as the site's never runs.
-// A worktree runs its workers without an instance. fw is nil without one.
+// is listed once for each instance that runs it, in the site or a worktree,
+// as the checkout's own never runs. fw is nil without one.
 func workerSources(site *config.Site, fw *config.Framework) []Source {
 	proj, err := config.LoadProjectConfig(site.Path)
 	if err != nil {
@@ -244,9 +244,21 @@ func workerSources(site *config.Site, fw *config.Framework) []Source {
 	reg, err := config.FindSite(site.Name)
 	main := err == nil && config.SamePath(reg.Path, site.Path)
 	copies := map[string][]config.Instance{}
-	if fw != nil && main {
+	unit := func(worker, inst string) string { return config.InstanceWorkerUnit(worker, site.Name, inst) }
+	switch {
+	case fw == nil || err != nil:
+	case main:
 		for name, w := range fw.Workers {
 			if insts, ok := site.InstancesRunningWorker(name, w); ok {
+				copies[name] = insts
+			}
+		}
+	case !reg.WorktreeInstanceClash(site.Path).Taken():
+		unit = func(worker, inst string) string {
+			return config.WorktreeInstanceWorkerUnit(worker, site.Name, inst, filepath.Base(site.Path))
+		}
+		for name, w := range fw.Workers {
+			if insts, ok := reg.WorktreeWorkerInstances(name, w); ok {
 				copies[name] = insts
 			}
 		}
@@ -264,7 +276,7 @@ func workerSources(site *config.Site, fw *config.Framework) []Source {
 			out = append(out, Source{
 				Name:    "worker:" + name + "@" + inst.Name,
 				Kind:    KindJournal,
-				Locator: config.InstanceWorkerUnit(name, site.Name, inst.Name),
+				Locator: unit(name, inst.Name),
 				Scope:   ScopeSite,
 				Label:   name + " worker (" + site.Name + ", " + inst.Name + ")",
 			})

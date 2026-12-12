@@ -3304,10 +3304,20 @@ func execWorkerList(args map[string]any) (any, *rpcError) {
 		}
 		running := status == "active"
 		var copies []instanceWorker
-		if insts, ok := site.InstancesRunningWorker(wname, w); ok && branchArg == "" {
+		insts, perInstance := site.InstancesRunningWorker(wname, w)
+		if branchArg != "" {
+			insts, perInstance = nil, false
+			if !site.WorktreeInstanceClash(optionsDir).Taken() {
+				insts, perInstance = site.WorktreeWorkerInstances(wname, w)
+			}
+		}
+		if perInstance {
 			running = false
 			for _, inst := range insts {
 				unit := config.InstanceWorkerUnit(wname, siteName, inst.Name)
+				if branchArg != "" {
+					unit = config.WorktreeInstanceWorkerUnit(wname, siteName, inst.Name, filepath.Base(optionsDir))
+				}
 				st, _ := podman.UnitStatus(unit)
 				copies = append(copies, instanceWorker{Name: inst.Name, Unit: unit, Running: st == "active"})
 				running = running || st == "active"
