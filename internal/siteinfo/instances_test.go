@@ -135,12 +135,49 @@ func TestEnrichWorktreeInstanceWorkers_listsEachInstancesWorktreeCopies(t *testi
 	site := config.Site{Name: "acme", Path: dir, Domains: []string{"acme.test"}}
 	workers := []WorkerInfo{{Name: "queue", Label: "Queue"}, {Name: "schedule", Label: "Schedule"}, {Name: "vite", Label: "Vite"}}
 
-	got := enrichWorktreeInstanceWorkers(site, filepath.Join(t.TempDir(), "feat"), fw, workers)
+	kept, got := enrichWorktreeInstanceWorkers(site, filepath.Join(t.TempDir(), "feat"), fw, workers, false)
 	want := map[string][]WorkerInfo{
 		"eu": {{Name: "queue", Label: "Queue", Running: true}, {Name: "schedule", Label: "Schedule"}},
 		"us": {{Name: "schedule", Label: "Schedule"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("worktree instance workers = %+v\nwant %+v", got, want)
+	}
+	if !reflect.DeepEqual(kept, workers) {
+		t.Errorf("worktree workers = %+v, want all three kept", kept)
+	}
+}
+
+// A worker the worktree runs per instance has no unit of its own there, so the
+// worktree lists none when no instance runs it, rather than the unit the CLI
+// never starts: every instance leaves it out, or the worktree is left out.
+func TestEnrichWorktreeInstanceWorkers_dropsAWorkerNoInstanceRuns(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".lerd.yaml"), []byte("workers: [queue, schedule]\ninstances:\n  eu:\n    workers: [schedule]\n  us:\n    workers: [schedule]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origUnit := unitStatusFn
+	unitStatusFn = func(string) (string, error) { return "inactive", nil }
+	t.Cleanup(func() { unitStatusFn = origUnit })
+	once := false
+	fw := &config.Framework{Workers: map[string]config.FrameworkWorker{
+		"queue":    {Label: "Queue", Command: "php artisan queue:work"},
+		"schedule": {Label: "Schedule", Command: "php artisan schedule:work"},
+		"vite":     {Label: "Vite", Command: "npm run dev", PerInstance: &once},
+	}}
+	site := config.Site{Name: "acme", Path: dir, Domains: []string{"acme.test"}}
+	workers := []WorkerInfo{{Name: "queue", Label: "Queue"}, {Name: "schedule", Label: "Schedule"}, {Name: "vite", Label: "Vite"}}
+	wt := filepath.Join(t.TempDir(), "feat")
+
+	kept, _ := enrichWorktreeInstanceWorkers(site, wt, fw, workers, false)
+	if want := []WorkerInfo{{Name: "schedule", Label: "Schedule"}, {Name: "vite", Label: "Vite"}}; !reflect.DeepEqual(kept, want) {
+		t.Errorf("no instance runs queue, worktree workers = %+v\nwant %+v", kept, want)
+	}
+
+	kept, byInst := enrichWorktreeInstanceWorkers(site, wt, fw, workers, true)
+	if want := []WorkerInfo{{Name: "vite", Label: "Vite"}}; !reflect.DeepEqual(kept, want) || byInst != nil {
+		t.Errorf("a left out worktree runs only vite, got %+v and copies %+v", kept, byInst)
 	}
 }

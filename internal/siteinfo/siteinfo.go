@@ -893,16 +893,23 @@ func enrichWorktreeWorkers(siteName, wtPath string, fw *config.Framework) []Work
 	return out
 }
 
-// enrichWorktreeInstanceWorkers lists, per instance, the state of its copy in
-// the worktree at wtPath of each of workers the worktree runs per instance.
-func enrichWorktreeInstanceWorkers(s config.Site, wtPath string, fw *config.Framework, workers []WorkerInfo) map[string][]WorkerInfo {
+// enrichWorktreeInstanceWorkers lists each instance's worktree copies of workers,
+// and keeps out of workers one run per instance that no instance runs there,
+// as in a left out worktree, since the worktree has no unit of its own for it.
+func enrichWorktreeInstanceWorkers(s config.Site, wtPath string, fw *config.Framework, workers []WorkerInfo, leftOut bool) ([]WorkerInfo, map[string][]WorkerInfo) {
 	out := map[string][]WorkerInfo{}
+	var kept []WorkerInfo
 	for _, wi := range workers {
 		w := fw.Workers[wi.Name]
 		insts, ok := s.WorktreeWorkerInstances(wi.Name, w)
 		if !ok {
+			kept = append(kept, wi)
 			continue
 		}
+		if leftOut || len(insts) == 0 {
+			continue
+		}
+		kept = append(kept, wi)
 		for _, inst := range insts {
 			unit := config.WorktreeInstanceWorkerUnit(wi.Name, s.Name, inst.Name, filepath.Base(wtPath))
 			service, _ := unitStatusFn(unit)
@@ -915,9 +922,9 @@ func enrichWorktreeInstanceWorkers(s config.Site, wtPath string, fw *config.Fram
 		}
 	}
 	if len(out) == 0 {
-		return nil
+		out = nil
 	}
-	return out
+	return kept, out
 }
 
 func (e *EnrichedSite) enrichGit() {
@@ -960,8 +967,8 @@ func (e *EnrichedSite) enrichGit() {
 				info.FrameworkVersion = frameworkVersionOf(fw)
 				info.FrameworkLabel = frameworkLabel(e.FrameworkName, wt.Path, fw, true)
 				info.FrameworkWorkers = enrichWorktreeWorkers(e.Name, wt.Path, fw)
-				if site != nil && !info.InstancesLeftOut {
-					info.InstanceWorkers = enrichWorktreeInstanceWorkers(*site, wt.Path, fw, info.FrameworkWorkers)
+				if site != nil {
+					info.FrameworkWorkers, info.InstanceWorkers = enrichWorktreeInstanceWorkers(*site, wt.Path, fw, info.FrameworkWorkers, info.InstancesLeftOut)
 				}
 			} else {
 				info.FrameworkLabel = e.FrameworkLabel
