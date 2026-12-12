@@ -13,13 +13,15 @@
     onpick: (name: string) => void;
     // Only the main checkout's tab offers to add one.
     onadd?: () => void;
+    // Off where nothing sits before the instances, as in a project without git.
+    divider?: boolean;
   }
-  let { site, active, branch = '', onpick, onadd }: Props = $props();
+  let { site, active, branch = '', onpick, onadd, divider = true }: Props = $props();
 
   const host = (domain: string) => (branch ? `${branch}.${domain}` : domain);
 </script>
 
-<span class="w-px h-4 mx-1 shrink-0 bg-gray-300 dark:bg-white/15" aria-hidden="true"></span>
+{#if divider}<span class="w-px h-4 mx-1 shrink-0 bg-gray-300 dark:bg-white/15" aria-hidden="true"></span>{/if}
 <div role="group" aria-label={m.sites_instances()} class="flex items-center gap-0.5 pr-1">
   {#each site.instances ?? [] as inst (inst.name)}
     {@const selected = inst.name === active}

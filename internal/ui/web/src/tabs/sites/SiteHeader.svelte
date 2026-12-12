@@ -158,6 +158,8 @@
     return [main, ...wts];
   });
   const showWorktreeTabs = $derived(Boolean(site.branch) && !site.paused);
+  // The main checkout's instances, picked from its tab, or a strip of their own without git.
+  const mainInstances = $derived(checkoutInstances(site, ''));
   const activeEntry = $derived(
     tabEntries.find((e) => (e.isMain ? activeWorktreeBranch === '' : e.branch === activeWorktreeBranch))
   );
@@ -482,21 +484,33 @@
         {/if}
       {/if}
     </div>
-  {:else if noRepo && !site.paused}
+  {:else if !site.paused && (noRepo || mainInstances.length > 0)}
+    <!-- Without git there are no checkout tabs, but the instances still need a picker. -->
     <div class="flex items-center page-header">
-      <div class="px-3">
-      <button
-        type="button"
-        onclick={runInitGit}
-        disabled={initingGit}
-        use:tooltip={m.sites_initGitHint()}
-        class="flex items-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-white dark:bg-white/10 shadow-sm dark:shadow-none text-gray-800 dark:text-gray-100 font-medium opacity-60 hover:opacity-100 transition-opacity disabled:opacity-40"
-      >
-        <svg class="w-3.5 h-3.5 shrink-0 text-lerd-red" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
-          <path d="M6 3v12M15 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M18 9a9 9 0 0 1-9 9" />
-        </svg>
-        <span>{m.sites_initGit()}</span>
-      </button>
+      <div class="flex items-center gap-1 px-3 py-1 -my-1 overflow-x-auto flex-1 min-w-0">
+        {#if noRepo}
+          <button
+            type="button"
+            onclick={runInitGit}
+            disabled={initingGit}
+            use:tooltip={m.sites_initGitHint()}
+            class="flex items-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-white dark:bg-white/10 shadow-sm dark:shadow-none text-gray-800 dark:text-gray-100 font-medium opacity-60 hover:opacity-100 transition-opacity disabled:opacity-40"
+          >
+            <svg class="w-3.5 h-3.5 shrink-0 text-lerd-red" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+              <path d="M6 3v12M15 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M18 9a9 9 0 0 1-9 9" />
+            </svg>
+            <span>{m.sites_initGit()}</span>
+          </button>
+        {/if}
+        {#if mainInstances.length > 0}
+          <InstanceTabs
+            {site}
+            active={instance}
+            divider={noRepo}
+            onpick={onInstanceChange}
+            onadd={() => openDomainModal(site, { instances: true })}
+          />
+        {/if}
       </div>
     </div>
   {:else if $sidePanelHidden && $isDesktop}

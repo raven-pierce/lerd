@@ -541,6 +541,17 @@ describe('SiteHeader instances', () => {
     expect(render(Harness, { props: { site: leftOut, instance: 'eu' } }).getAllByRole('group', { name: 'Instances' })).toHaveLength(1);
   });
 
+  // A project without git has no checkout tabs, yet its instances still need a picker.
+  it('shows the instance picker on a site without a git branch', async () => {
+    const onInstanceChange = vi.fn();
+    const noGit = { ...instanceSite, branch: '', worktrees: [] } as unknown as Site;
+    const { getByRole, getByLabelText } = render(Harness, { props: { site: noGit, instance: 'eu', onInstanceChange } });
+    expect(getByRole('group', { name: 'Instances' })).toBeTruthy();
+    expect(getByLabelText('Add an instance')).toBeTruthy();
+    await fireEvent.click(getByRole('button', { name: 'us' }));
+    expect(onInstanceChange).toHaveBeenCalledWith('us');
+  });
+
   it('shows no instance strip on a site without instances', () => {
     const { queryByRole } = render(Harness, { props: { site: worktreeSite } });
     expect(queryByRole('group', { name: 'Instances' })).toBeNull();
