@@ -1039,7 +1039,7 @@ func TestPendingInstance_outlivesARestartAndAStaleWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := MarkInstancePending("acme", "eu", []string{"migrate", "seed"}); err != nil {
+	if err := MarkInstancePending("acme", "eu"); err != nil {
 		t.Fatal(err)
 	}
 	stale.Secured = true
@@ -1051,7 +1051,7 @@ func TestPendingInstance_outlivesARestartAndAStaleWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Secured || !slices.Equal(got.PendingInstances["eu"], []string{"migrate", "seed"}) {
-		t.Errorf("secured = %v, pending = %v; want the write kept and eu pending on migrate and seed", got.Secured, got.PendingInstances)
+	if !got.Secured || !slices.Equal(got.PendingInstances, []string{"eu"}) {
+		t.Errorf("secured = %v, pending = %v; want the write kept and eu pending", got.Secured, got.PendingInstances)
 	}
 }

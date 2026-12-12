@@ -567,7 +567,10 @@ func planSetupSteps(cwd string, skipOpen bool) []setupStep {
 				steps = append(steps, step)
 			}
 			tplCtx := sitetpl.ForSite(site)
-			for _, sc := range fw.SetupSteps(cwd, config.SetupOffered) {
+			offered := fw.SetupSteps(cwd, config.SetupOffered)
+			// Started by the first step that runs, not here, as the dashboard only plans.
+			var pass *config.InstanceSetupPass
+			for _, sc := range offered {
 				setupCmd := sc
 				setupCmd.Command = sitetpl.Apply(setupCmd.Command, tplCtx)
 				enabled := setupCmd.Default
@@ -575,7 +578,11 @@ func planSetupSteps(cwd string, skipOpen bool) []setupStep {
 					label:   setupCmd.Label,
 					enabled: enabled,
 					run: func() error {
-						return runSetupStep(site, cwd, setupCmd)
+						var started error
+						if pass == nil {
+							pass, started = site.StartInstanceSetupPass(cwd, offered)
+						}
+						return errors.Join(started, runSetupStep(site, pass, cwd, setupCmd))
 					},
 				})
 			}
@@ -803,27 +810,16 @@ func frameworkInstallStep(cwd string, fw *config.Framework) (setupStep, bool) {
 }
 
 // runSetupStep runs a framework setup step in the checkout at cwd, or for a
-// per_instance step on an app with instances once per instance, as that instance.
-// An instance in the main checkout that passed its last pending step is served.
-func runSetupStep(site *config.Site, cwd string, sc config.FrameworkSetupCmd) error {
+// per_instance step on an app with instances once per instance, as that instance,
+// in pass, which serves a pending instance once it passed every step it needs.
+func runSetupStep(site *config.Site, pass *config.InstanceSetupPass, cwd string, sc config.FrameworkSetupCmd) error {
 	forgetUndeclaredPending(site)
-	main := config.CanonicalPath(cwd) == config.CanonicalPath(site.Path)
-	ready := false
-	err := site.RunSetupStep(sc, func(instance string) error {
+	return pass.RunStep(sc, func(instance string) error {
 		if instance == "" {
 			return setupExecFn(cwd, sc.Command)
 		}
-		if err := runSetupStepAs(cwd, sc.Command, instance); err != nil || !main {
-			return err
-		}
-		passed, err := config.InstanceStepPassed(site.Name, instance, sc.Label)
-		ready = ready || passed
-		return err
+		return runSetupStepAs(cwd, sc.Command, instance)
 	})
-	if ready {
-		err = errors.Join(err, applyInstanceChangeFn(site))
-	}
-	return err
 }
 
 // runSetupStepAs runs a setup command as the named instance, in its checkout.

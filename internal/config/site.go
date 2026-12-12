@@ -166,9 +166,9 @@ type Site struct {
 	// pause stopped there, for unpause to restart alongside PausedWorkers.
 	PausedWorktreeWorkers map[string][]string `yaml:"paused_worktree_workers,omitempty"`
 
-	// PendingInstances holds, per instance whose setup has not passed, the
-	// per_instance setup steps it still needs; lerd serves none of them.
-	PendingInstances map[string][]string `yaml:"pending_instances,omitempty"`
+	// PendingInstances names the instances whose setup has not passed yet;
+	// lerd neither serves them nor starts their workers.
+	PendingInstances []string `yaml:"setup_pending_instances,omitempty"`
 }
 
 // IsGroupMain returns true when the site owns a group's base domain: it has a
@@ -372,7 +372,7 @@ type siteYAML struct {
 	IdleSuspendedWorkers  []string            `yaml:"idle_suspended_workers,omitempty"`
 	WorktreeIdleSuspended map[string][]string `yaml:"worktree_idle_suspended,omitempty"`
 	PausedWorktreeWorkers map[string][]string `yaml:"paused_worktree_workers,omitempty"`
-	PendingInstances      map[string][]string `yaml:"pending_instances,omitempty"`
+	PendingInstances      []string            `yaml:"setup_pending_instances,omitempty"`
 }
 
 func (s Site) toYAML() siteYAML {
@@ -614,7 +614,7 @@ func cloneSiteRegistry(in *SiteRegistry) *SiteRegistry {
 		}
 		cp.WorktreeIdleSuspended = cloneWorkerMap(s.WorktreeIdleSuspended)
 		cp.PausedWorktreeWorkers = cloneWorkerMap(s.PausedWorktreeWorkers)
-		cp.PendingInstances = cloneWorkerMap(s.PendingInstances)
+		cp.PendingInstances = slices.Clone(s.PendingInstances)
 		if s.WorktreePublicPorts != nil {
 			cp.WorktreePublicPorts = make(map[string]int, len(s.WorktreePublicPorts))
 			for k, v := range s.WorktreePublicPorts {

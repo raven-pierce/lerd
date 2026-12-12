@@ -3920,6 +3920,11 @@ func execSetup(args map[string]any) (any, *rpcError) {
 	var out bytes.Buffer
 	steps := fw.SetupSteps(projectPath, config.SetupDefaults)
 	ran, skipped, failed := 0, len(fw.Setup)-len(steps), 0
+	pass, err := site.StartInstanceSetupPass(projectPath, steps)
+	if err != nil {
+		fmt.Fprintf(&out, "[WARN] serving the instances that passed their setup failed: %v\n", err)
+		failed++
+	}
 	for _, step := range steps {
 		if calls.context().Err() != nil {
 			return toolErr("setup cancelled:\n" + stripANSI(strings.TrimSpace(out.String()))), nil
@@ -3927,7 +3932,7 @@ func execSetup(args map[string]any) (any, *rpcError) {
 		if strings.TrimSpace(step.Command) == "" {
 			continue
 		}
-		if err := runSetupStepMCP(site, projectPath, container, native, step, &out); err != nil {
+		if err := runSetupStepMCP(pass, projectPath, container, native, step, &out); err != nil {
 			fmt.Fprintf(&out, "[WARN] %s failed: %v\n", step.Label, err)
 			failed++
 			continue
@@ -3943,11 +3948,11 @@ func execSetup(args map[string]any) (any, *rpcError) {
 }
 
 // runSetupStepMCP runs one setup step in the checkout, or for a per_instance
-// step of an app with instances once per instance, as that instance, as lerd
-// setup does.
-func runSetupStepMCP(site *config.Site, projectPath, container string, native bool, step config.FrameworkSetupCmd, out *bytes.Buffer) error {
+// step of an app with instances once per instance, as that instance, in pass,
+// which serves a pending instance once it passed, as lerd setup does.
+func runSetupStepMCP(pass *config.InstanceSetupPass, projectPath, container string, native bool, step config.FrameworkSetupCmd, out *bytes.Buffer) error {
 	parts := strings.Fields(step.Command)
-	return site.RunSetupStep(step, func(inst string) error {
+	return pass.RunStep(step, func(inst string) error {
 		var env []string
 		if inst != "" {
 			var err error

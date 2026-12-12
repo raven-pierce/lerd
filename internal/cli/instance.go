@@ -129,9 +129,6 @@ func AddInstance(site *config.Site, name string, inst config.InstanceConfig) err
 	if err := instanceSetupFn(site, name); err != nil {
 		return fmt.Errorf("instance %s is in .lerd.yaml, but its setup failed, so lerd neither serves it nor starts its workers; fix the failure and run 'lerd setup', which sets it up, serves it and starts its workers: %w", name, err)
 	}
-	if err := applyInstanceChangeFn(site); err != nil {
-		return err
-	}
 	added, err := site.Instance(name)
 	if err != nil {
 		return err
@@ -219,16 +216,21 @@ func instanceAdded(site *config.Site, name string) {
 }
 
 // runInstanceSetup runs the framework's per_instance setup steps that are on
-// by default, such as a migration, as the new instance.
+// by default, such as a migration, as the new instance, which serves it once
+// they all passed.
 func runInstanceSetup(site *config.Site, name string) error {
+	steps := site.NewInstanceSetup()
+	pass, err := site.StartInstanceSetupPass(site.Path, steps)
+	if err != nil {
+		return err
+	}
 	tplCtx := sitetpl.ForSite(site)
-	for _, sc := range site.NewInstanceSetup() {
+	for _, sc := range steps {
 		feedback.Line(sc.Label)
-		if err := runSetupStepAs(site.Path, sitetpl.Apply(sc.Command, tplCtx), name); err != nil {
+		if err := pass.RunStepAs(sc, name, func() error {
+			return runSetupStepAs(site.Path, sitetpl.Apply(sc.Command, tplCtx), name)
+		}); err != nil {
 			return fmt.Errorf("%s: %w", sc.Label, err)
-		}
-		if _, err := config.InstanceStepPassed(site.Name, name, sc.Label); err != nil {
-			return err
 		}
 	}
 	return nil
@@ -474,7 +476,9 @@ func instanceRemoved(site *config.Site, name string, listed []string) {
 		}
 	}
 	dropInstanceEnv(site.Name, keep)
-	forgetUndeclaredPending(site)
+	if _, err := config.ClearInstancePending(site.Name, name); err != nil {
+		feedback.Warn("%v", err)
+	}
 	stopInstanceWorkers(site, name, listed)
 }
 
@@ -618,7 +622,6 @@ func (w *InstanceWatch) Adopt(siteName, name string) {
 // the refusal, so lerd keeps serving what it served.
 func (w *InstanceWatch) Apply(site *config.Site) (bool, error) {
 	was, now, changed := w.swap(site, true)
-	forgetUndeclaredPending(site)
 	// A copy a worktree missed, such as one its service was down for, is made now.
 	ensureWorktreeInstanceDBs(site)
 	if !changed {
@@ -678,3 +681,7 @@ func sameServedInstance(a, b config.Instance) bool {
 
 // applyInstanceChangeFn is applyInstanceChange; a seam so tests skip nginx.
 var applyInstanceChangeFn = applyInstanceChange
+
+func init() {
+	config.OnInstancesReady = func(site *config.Site) error { return applyInstanceChangeFn(site) }
+}

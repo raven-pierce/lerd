@@ -41,20 +41,25 @@ func TestApplyInstanceChange_keepsAPausedSitePaused(t *testing.T) {
 }
 
 // lerd instance add makes the instance's database and runs its default-on
-// per_instance setup before it serves the domain and starts the workers, and a
-// failed setup stops it there with the workers down.
+// per_instance setup before it serves the domain once and starts the workers; a
+// failed setup stops it there, and with no step to run it is served at once.
 func TestRunInstanceAdd_setsUpBeforeServingAndWorkers(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		setupErr error
+		migrate  bool
 		want     []string
 	}{
-		{"setup passes", nil, []string{"adopted acme ap", "db mysql/acme_ap", "setup ap", "apply", "worker ap queue"}},
-		{"setup fails", errors.New("migrate failed"), []string{"adopted acme ap", "db mysql/acme_ap", "setup ap"}},
+		{"setup passes", nil, true, []string{"adopted acme ap", "db mysql/acme_ap", "setup ap", "apply", "worker ap queue"}},
+		{"setup fails", errors.New("migrate failed"), true, []string{"adopted acme ap", "db mysql/acme_ap", "setup ap"}},
+		{"no setup step", nil, false, []string{"adopted acme ap", "db mysql/acme_ap", "apply", "worker ap queue"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			site := isolateInstanceSite(t)
 			t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+			if c.migrate {
+				withInstanceSetup(t, "migrate")
+			}
 			def := filepath.Join(config.StoreFrameworksDir(), "acme.yaml")
 			body, _ := os.ReadFile(def)
 			if err := os.WriteFile(def, append(body, "workers:\n  queue:\n    command: php artisan queue:work\n"...), 0o644); err != nil {
@@ -65,14 +70,17 @@ func TestRunInstanceAdd_setsUpBeforeServingAndWorkers(t *testing.T) {
 			}
 			t.Chdir(site.Path)
 			var steps []string
-			prevRun, prevDB, prevSetup, prevApply, prevWorker, prevAdopt := ensureServiceRunning, createDatabase, instanceSetupFn, applyInstanceChangeFn, startInstanceWorkerFn, instancesAppliedFn
+			prevRun, prevDB, prevExec, prevApply, prevWorker, prevAdopt := ensureServiceRunning, createDatabase, setupExecFn, applyInstanceChangeFn, startInstanceWorkerFn, instancesAppliedFn
 			t.Cleanup(func() {
-				ensureServiceRunning, createDatabase, instanceSetupFn, applyInstanceChangeFn, startInstanceWorkerFn, instancesAppliedFn = prevRun, prevDB, prevSetup, prevApply, prevWorker, prevAdopt
+				ensureServiceRunning, createDatabase, setupExecFn, applyInstanceChangeFn, startInstanceWorkerFn, instancesAppliedFn = prevRun, prevDB, prevExec, prevApply, prevWorker, prevAdopt
 			})
 			instancesAppliedFn = func(site, inst string) { steps = append(steps, "adopted "+site+" "+inst) }
 			ensureServiceRunning = func(string) error { return nil }
 			createDatabase = func(svc, name string) (bool, error) { steps = append(steps, "db "+svc+"/"+name); return true, nil }
-			instanceSetupFn = func(_ *config.Site, name string) error { steps = append(steps, "setup "+name); return c.setupErr }
+			setupExecFn = func(_, _ string, env ...string) error {
+				steps = append(steps, "setup "+strings.TrimPrefix(env[len(env)-1], "LERD_INSTANCE="))
+				return c.setupErr
+			}
 			applyInstanceChangeFn = func(*config.Site) error { steps = append(steps, "apply"); return nil }
 			startInstanceWorkerFn = func(_, _, inst, _, worker string, _ config.FrameworkWorker, _ bool) error {
 				steps = append(steps, "worker "+inst+" "+worker)
@@ -229,8 +237,8 @@ func withInstanceSetup(t *testing.T, labels ...string) {
 	}
 }
 
-// pendingInstances is what the registry records the site's instances still need.
-func pendingInstances(t *testing.T, site string) map[string][]string {
+// pendingInstances is the site's instances the registry records as pending.
+func pendingInstances(t *testing.T, site string) []string {
 	t.Helper()
 	s, err := config.FindSite(site)
 	if err != nil {
@@ -279,18 +287,18 @@ func TestAddInstance_anotherAddOrRemoveLeavesAFailedOneUnserved(t *testing.T) {
 	if _, err := os.Stat(vhost("ap")); !os.IsNotExist(err) {
 		t.Errorf("ap failed its setup, yet another add and a remove served it (stat err %v)", err)
 	}
-	if got := pendingInstances(t, "acme"); !slices.Equal(got["ap"], []string{"migrate"}) || len(got) != 1 {
-		t.Errorf("pending = %v, want ap alone on its migrate", got)
+	if got := pendingInstances(t, "acme"); !slices.Equal(got, []string{"ap"}) {
+		t.Errorf("pending = %v, want ap alone", got)
 	}
 }
 
-// lerd setup serves a pending instance once it passed every step it needs; one
-// that passed migrate and failed seed stays pending on seed.
+// One lerd setup pass serves a pending instance once it passed every step a new
+// instance needs, whatever the mark was made for; one that failed seed stays.
 func TestRunSetupStep_servesAnInstanceOnlyOnceEveryStepPassed(t *testing.T) {
 	site := isolateInstanceSite(t)
 	withInstanceSetup(t, "migrate", "seed")
 	for _, inst := range []string{"eu", "us"} {
-		if err := config.MarkInstancePending("acme", inst, []string{"migrate", "seed"}); err != nil {
+		if err := config.MarkInstancePending("acme", inst); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -305,30 +313,96 @@ func TestRunSetupStep_servesAnInstanceOnlyOnceEveryStepPassed(t *testing.T) {
 	}
 	applyInstanceChangeFn = func(*config.Site) error { served++; return nil }
 
-	fw := site.NewInstanceSetup()
-	if err := runSetupStep(&site, site.Path, fw[0]); err != nil {
+	steps := site.NewInstanceSetup()
+	pass := startPass(t, &site, steps)
+	if err := runSetupStep(&site, pass, site.Path, steps[0]); err != nil {
 		t.Fatal(err)
 	}
 	if served != 0 {
 		t.Errorf("served after migrate alone, %d times", served)
 	}
-	if err := runSetupStep(&site, site.Path, fw[1]); err == nil {
+	if err := runSetupStep(&site, pass, site.Path, steps[1]); err == nil {
 		t.Error("eu's seed failure was not reported")
 	}
-	if got := pendingInstances(t, "acme"); !slices.Equal(got["eu"], []string{"seed"}) || len(got) != 1 {
-		t.Errorf("pending = %v, want eu alone on its seed", got)
+	if got := pendingInstances(t, "acme"); !slices.Equal(got, []string{"eu"}) {
+		t.Errorf("pending = %v, want eu alone", got)
 	}
 	if served != 1 {
 		t.Errorf("us passed both steps and was served %d times, want once", served)
 	}
+	// A later pass that offers both but runs seed alone has not run migrate, so eu stays pending.
+	if err := runSetupStep(&site, startPass(t, &site, steps), site.Path, steps[1]); err == nil {
+		t.Error("eu's seed failure was not reported")
+	}
+	setupExecFn = func(string, string, ...string) error { return nil }
+	if err := runSetupStep(&site, startPass(t, &site, steps), site.Path, steps[1]); err != nil || !slices.Equal(pendingInstances(t, "acme"), []string{"eu"}) {
+		t.Errorf("err = %v, pending = %v; want eu still pending after a pass without migrate", err, pendingInstances(t, "acme"))
+	}
 }
 
-// A watcher that starts again drops the record of an instance .lerd.yaml no
-// longer declares, so one declared again later is set up anew.
-func TestInstanceWatch_dropsThePendingRecordOfAnUndeclaredInstance(t *testing.T) {
+// startPass starts a setup pass of steps over the site's main checkout.
+func startPass(t *testing.T, site *config.Site, steps []config.FrameworkSetupCmd) *config.InstanceSetupPass {
+	t.Helper()
+	pass, err := site.StartInstanceSetupPass(site.Path, steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pass
+}
+
+// A pass needs the steps it runs, not the definition's: one run from a
+// definition read apart, as MCP's is, serves an instance that passed them all.
+func TestRunSetupStep_needsThePassesOwnSteps(t *testing.T) {
 	site := isolateInstanceSite(t)
-	for _, inst := range []string{"eu", "gone"} {
-		if err := config.MarkInstancePending("acme", inst, []string{"migrate"}); err != nil {
+	withInstanceSetup(t, "migrate", "seed")
+	if err := config.MarkInstancePending("acme", "eu"); err != nil {
+		t.Fatal(err)
+	}
+	served := 0
+	prevExec, prevApply := setupExecFn, applyInstanceChangeFn
+	t.Cleanup(func() { setupExecFn, applyInstanceChangeFn = prevExec, prevApply })
+	setupExecFn = func(string, string, ...string) error { return nil }
+	applyInstanceChangeFn = func(*config.Site) error { served++; return nil }
+
+	migrate := site.NewInstanceSetup()[:1]
+	if err := runSetupStep(&site, startPass(t, &site, migrate), site.Path, migrate[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingInstances(t, "acme"); len(got) != 0 || served != 1 {
+		t.Errorf("pending = %v, served %d times; want eu served once after the pass's one step", got, served)
+	}
+}
+
+// A store update can leave no step for a pending instance to pass; a pass in
+// the main checkout then serves each declared one at once, so none waits forever.
+func TestStartInstanceSetupPass_servesThePendingWhenNoStepIsLeft(t *testing.T) {
+	site := isolateInstanceSite(t)
+	for _, inst := range []string{"eu", "us", "zz"} {
+		if err := config.MarkInstancePending("acme", inst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	served := 0
+	prev := applyInstanceChangeFn
+	t.Cleanup(func() { applyInstanceChangeFn = prev })
+	applyInstanceChangeFn = func(*config.Site) error { served++; return nil }
+	link := []config.FrameworkSetupCmd{{Label: "link", Command: "php artisan storage:link", Default: true}}
+
+	if _, err := site.StartInstanceSetupPass(filepath.Join(site.Path, "..", "acme-feat"), link); err != nil || served != 0 {
+		t.Fatalf("err = %v, served %d times; want a worktree's pass to serve nothing", err, served)
+	}
+	startPass(t, &site, link)
+	if got := pendingInstances(t, "acme"); !slices.Equal(got, []string{"zz"}) || served != 1 {
+		t.Errorf("pending = %v, served %d times; want eu and us served once and the undeclared zz left", got, served)
+	}
+}
+
+// The watcher leaves the mark of an instance .lerd.yaml does not declare yet,
+// which an add writes after it marks it; removing an instance drops its mark.
+func TestInstanceWatch_keepsTheMarkOfAnInstanceNotYetDeclared(t *testing.T) {
+	site := isolateInstanceSite(t)
+	for _, inst := range []string{"eu", "ap"} {
+		if err := config.MarkInstancePending("acme", inst); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -338,10 +412,13 @@ func TestInstanceWatch_dropsThePendingRecordOfAnUndeclaredInstance(t *testing.T)
 
 	var w InstanceWatch
 	w.Seed(site)
+	if err := os.WriteFile(filepath.Join(site.Path, ".lerd.yaml"), []byte("framework: acme\ninstances:\n  us:\n    db: {database: shop_us}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := w.Apply(&site); err != nil {
 		t.Fatal(err)
 	}
-	if got := pendingInstances(t, "acme"); len(got) != 1 || got["eu"] == nil {
-		t.Errorf("pending = %v, want eu kept and gone dropped", got)
+	if got := pendingInstances(t, "acme"); !slices.Equal(got, []string{"ap"}) {
+		t.Errorf("pending = %v, want ap kept and the removed eu dropped", got)
 	}
 }

@@ -21,14 +21,7 @@ func servedInstances(site config.Site) []config.Instance {
 	if err != nil {
 		return nil
 	}
-	// The registry's record, not the caller's copy, which may predate a mark.
-	if reg, err := config.FindSite(site.Name); err == nil {
-		insts = slices.DeleteFunc(insts, func(i config.Instance) bool {
-			_, pending := reg.PendingInstances[i.Name]
-			return pending
-		})
-	}
-	return insts
+	return site.ReadyInstances(insts)
 }
 
 // renderServedFPMVhost renders what the site's own domain serves: the app, or
