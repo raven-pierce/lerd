@@ -33,18 +33,24 @@
     opened = !on;
   }
 
-  // The add's setup and migration lines, kept after a failure to read why.
+  // The add's setup and migration lines, kept after a failure or a warning,
+  // such as a failed migration, which keeps the instance, to read why.
   let logs = $state<string[]>([]);
 
   async function add() {
     const n = name.trim().toLowerCase();
     if (!n) return;
     logs = [];
-    await action.run(() => addInstance(site, n, database.trim(), (line) => (logs = [...logs, line])), m.domains_instances_flash_added());
+    let warned = false;
+    await action.run(async () => {
+      const r = await addInstance(site, n, database.trim(), (line) => (logs = [...logs, line]));
+      warned = (r.warnings?.length ?? 0) > 0;
+      return r;
+    }, m.domains_instances_flash_added());
     if (!action.error) {
       name = '';
       database = '';
-      logs = [];
+      if (!warned) logs = [];
     }
   }
 

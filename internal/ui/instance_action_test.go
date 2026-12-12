@@ -3,6 +3,8 @@ package ui
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -44,14 +46,18 @@ func TestInstanceActions_runLerdInstanceAddAndRemove(t *testing.T) {
 
 	var added []string
 	var addedDB string
-	addInstanceFn = func(site *config.Site, name string, inst config.InstanceConfig) error {
+	addInstanceFn = func(site *config.Site, name string, inst config.InstanceConfig, log io.Writer) ([]string, error) {
 		feedback.Line("migrating " + name)
 		if name == "zz" {
-			return errors.New("migrate: failed")
+			return nil, errors.New("migrate: failed")
+		}
+		if name == "yy" {
+			fmt.Fprintln(log, "[WARN] setup failed: migrate failed")
+			return []string{"[WARN] setup failed: migrate failed"}, nil
 		}
 		added = append(added, site.Name+"/"+name)
 		addedDB = inst.DB.Database
-		return nil
+		return nil, nil
 	}
 	removeInstanceFn = func(site *config.Site, name string) error {
 		if name == "us" {
@@ -67,6 +73,10 @@ func TestInstanceActions_runLerdInstanceAddAndRemove(t *testing.T) {
 	}
 	if addedDB != "acme_europe" {
 		t.Errorf("database = %q, want acme_europe", addedDB)
+	}
+	// A failed setup step warns and the add succeeds, so the done event names the warning.
+	if body := postRaw(t, "/api/sites/acme.test/instance:add?name=yy"); !strings.Contains(body, `"ok":true`) || !strings.Contains(body, `"warnings":["[WARN] setup failed: migrate failed"]`) {
+		t.Errorf("a warned add should end ok with its warnings:\n%s", body)
 	}
 	if body := postRaw(t, "/api/sites/acme.test/instance:add?name=zz"); !strings.Contains(body, `"error":"migrate: failed"`) || !strings.Contains(body, `"ok":false`) {
 		t.Errorf("a failed add should end with its error:\n%s", body)
@@ -157,10 +167,10 @@ func TestFeedbackStreams_anAddAndARuntimeSwitchRefuseEachOther(t *testing.T) {
 	}
 	var applied, added []string
 	applyPHPRuntimeFn = func(mode string) error { block(); applied = append(applied, mode); return nil }
-	addInstanceFn = func(_ *config.Site, name string, _ config.InstanceConfig) error {
+	addInstanceFn = func(_ *config.Site, name string, _ config.InstanceConfig, _ io.Writer) ([]string, error) {
 		block()
 		added = append(added, name)
-		return nil
+		return nil, nil
 	}
 
 	// An add holds the guard; the switch is refused and never runs.
@@ -191,9 +201,9 @@ func TestInstanceActions_refuseAMalformedNameWhereItEnters(t *testing.T) {
 		addInstanceFn, removeInstanceFn, startInstanceWorkerFn, stopInstanceWorkerFn = prevAdd, prevRemove, prevStart, prevStop
 	})
 	var calls []string
-	addInstanceFn = func(_ *config.Site, name string, _ config.InstanceConfig) error {
+	addInstanceFn = func(_ *config.Site, name string, _ config.InstanceConfig, _ io.Writer) ([]string, error) {
 		calls = append(calls, "add "+name)
-		return nil
+		return nil, nil
 	}
 	removeInstanceFn = func(_ *config.Site, name string) error { calls = append(calls, "remove "+name); return nil }
 	startInstanceWorkerFn = func(_ *config.Site, _, instance, _ string, _ map[string]string) error {

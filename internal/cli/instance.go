@@ -3,7 +3,9 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -11,7 +13,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/geodro/lerd/internal/activityping"
 	"github.com/geodro/lerd/internal/certs"
 	"github.com/geodro/lerd/internal/config"
 	"github.com/geodro/lerd/internal/feedback"
@@ -104,42 +105,45 @@ func runInstanceAdd(name string, inst config.InstanceConfig) error {
 	if err != nil {
 		return err
 	}
-	return AddInstance(site, name, inst)
+	_, err = AddInstance(site, name, inst, os.Stdout)
+	return err
 }
 
-// AddInstance declares the instance in the site's .lerd.yaml, sets it up,
-// serves it and starts its workers: lerd instance add, for the dashboard too.
-func AddInstance(site *config.Site, name string, inst config.InstanceConfig) error {
+// AddInstance declares the instance in the site's .lerd.yaml, serves it, sets it
+// up and starts its workers: lerd instance add, for the dashboard too. A failed
+// setup warns to log and keeps the instance; the "[WARN]" lines are returned.
+func AddInstance(site *config.Site, name string, inst config.InstanceConfig, log io.Writer) ([]string, error) {
+	capturer := &warningCapturingWriter{w: log}
+	log = capturer
 	tld := config.EffectiveTLD()
 	for _, d := range inst.Domains {
 		if linker.IsReservedDomain(config.ProjectDomainKey(d, tld) + "." + tld) {
-			return fmt.Errorf("domain %q is reserved for internal Lerd use", d)
+			return capturer.warnings, fmt.Errorf("domain %q is reserved for internal Lerd use", d)
 		}
 	}
 	if err := site.AddInstance(name, inst); err != nil {
-		return err
+		return capturer.warnings, err
 	}
-	// The watcher would serve the new instance at once, before its setup.
-	instancesAppliedFn(site.Name, name)
 	if err := refreshProvidedEnv(*site, false); err != nil {
 		feedback.Warn("%v", err)
 	}
-	// Its database and schema first, so its workers never start on empty tables.
 	instanceAdded(site, name)
-	if err := instanceSetupFn(site, name); err != nil {
-		return fmt.Errorf("instance %s is in .lerd.yaml, but its setup failed, so lerd neither serves it nor starts its workers; fix the failure and run 'lerd setup', which sets it up, serves it and starts its workers: %w", name, err)
-	}
 	if err := applyInstanceChangeFn(site); err != nil {
-		return err
+		return capturer.warnings, err
+	}
+	// Its schema before its workers, so a queue never starts on empty tables.
+	if err := instanceSetupFn(site, name); err != nil {
+		logf(log, "[WARN] setup failed: %v", err)
+		logf(log, "Fix the failure, then rerun 'lerd setup' to set up instance %s.", name)
 	}
 	added, err := site.Instance(name)
 	if err != nil {
-		return err
+		return capturer.warnings, err
 	}
 	startInstanceWorkers(site, name)
 	feedback.Begin()
 	feedback.Done("added instance " + feedback.Val(name) + " to " + site.Name + " at " + feedback.Val(added.PrimaryDomain()))
-	return nil
+	return capturer.warnings, nil
 }
 
 func runInstanceRemove(name string) error {
@@ -230,9 +234,6 @@ func runInstanceSetup(site *config.Site, name string) error {
 	}
 	return nil
 }
-
-// instancesAppliedFn is activityping.InstancesApplied; a seam for tests.
-var instancesAppliedFn = activityping.InstancesApplied
 
 // instanceSetupFn is runInstanceSetup; a seam so tests run no container.
 var instanceSetupFn = runInstanceSetup
@@ -565,32 +566,6 @@ type InstanceWatch struct {
 // Seed records a site's instances, unless they already are, without applying them.
 func (w *InstanceWatch) Seed(site config.Site) {
 	w.swap(&site, false)
-}
-
-// Adopt records the site's named instance as applied without applying it, for
-// an edit lerd made and applies itself, as lerd instance add does. Any other
-// change to the site's instances is still applied.
-func (w *InstanceWatch) Adopt(siteName, name string) {
-	site, err := config.FindSite(siteName)
-	if err != nil {
-		return
-	}
-	now, err := site.Instances()
-	if err != nil {
-		return
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	was, seen := w.seen[site.Name]
-	if !seen {
-		return
-	}
-	rec := slices.DeleteFunc(slices.Clone(was), func(i config.Instance) bool { return i.Name == name })
-	if i := slices.IndexFunc(now, func(i config.Instance) bool { return i.Name == name }); i >= 0 {
-		rec = append(rec, now[i])
-		slices.SortFunc(rec, func(a, b config.Instance) int { return strings.Compare(a.Name, b.Name) })
-	}
-	w.seen[site.Name] = rec
 }
 
 // Apply brings lerd in line with the site's instances when they changed since

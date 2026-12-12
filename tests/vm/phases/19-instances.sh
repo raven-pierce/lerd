@@ -174,8 +174,9 @@ copy_filled() {
 }
 check "19.23 an isolated worktree gets back a missed copy of an instance's database on the watcher's next pass" copy_filled
 
-# A failed add leaves the instance unserved in the worktree too. With the
-# watcher stopped, so it serves nothing on its own, one setup serves it there.
+# A failed add warns and keeps the instance served. The migration fails while
+# vm-fail exists, so once it is gone, lerd setup migrates the instance.
+touch vm-fail
 cat >database/migrations/2099_01_01_000000_vm_fail.php <<'PHP'
 <?php
 
@@ -185,20 +186,22 @@ return new class extends Migration
 {
     public function up(): void
     {
-        if (getenv('LERD_INSTANCE') === 'zz') {
+        if (getenv('LERD_INSTANCE') === 'zz' && file_exists(base_path('vm-fail'))) {
             throw new RuntimeException('vm: failing the add');
         }
     }
 };
 PHP
-systemctl --user stop lerd-watcher
-lerd instance add zz </dev/null >/dev/null 2>&1
-rm -f database/migrations/2099_01_01_000000_vm_fail.php
+failed_add() {
+	lerd instance add zz >/tmp/lerd-vm-add.log 2>&1 || return 1
+	grep -q 'setup failed' /tmp/lerd-vm-add.log && grep -q "rerun 'lerd setup'" /tmp/lerd-vm-add.log
+}
+check "19.24 a lerd instance add whose migration fails warns and keeps the instance" failed_add
+check_out "19.24 [partial] it is served as zz" "^zz\|" seen "zz.$host"
+rm -f vm-fail
 lerd setup --all </dev/null >/dev/null 2>&1
-# The bare domain's wildcard answers an unserved name with the list of instances,
-# so the check is that the app runs there as zz, not that it answers.
-check_out "19.24 after a failed lerd instance add, one lerd setup serves it in the worktree" "^zz\|" seen "$b.zz.$host"
-systemctl --user start lerd-watcher
+check "19.24 [partial] lerd setup then migrates it" bash -c "podman exec '$dbc' mysql -h127.0.0.1 -uroot -plerd -N -e 'SELECT migration FROM \`${name//./_}_zz\`.migrations' 2>/dev/null | grep -q vm_fail"
+rm -f database/migrations/2099_01_01_000000_vm_fail.php
 lerd instance remove zz </dev/null >/dev/null 2>&1
 mysql_q "DROP DATABASE IF EXISTS \`${name//./_}_zz\`"
 

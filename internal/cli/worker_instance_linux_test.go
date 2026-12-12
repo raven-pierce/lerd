@@ -387,58 +387,6 @@ func TestInstanceWatch_createsAChangedDatabaseBeforeServing(t *testing.T) {
 	}
 }
 
-// An edit lerd applied itself, as lerd instance add does, is left alone when
-// the watcher sees it, so the watcher never serves an instance before its setup.
-func TestInstanceWatch_leavesAnAdoptedEditAlone(t *testing.T) {
-	site := isolateInstanceSite(t)
-	prevApply, prevCreate := applyInstanceChangeFn, createDatabase
-	t.Cleanup(func() { applyInstanceChangeFn, createDatabase = prevApply, prevCreate })
-	var steps []string
-	applyInstanceChangeFn = func(*config.Site) error { steps = append(steps, "apply"); return nil }
-	createDatabase = func(svc, name string) (bool, error) { steps = append(steps, "db "+svc+"/"+name); return true, nil }
-
-	var w InstanceWatch
-	w.Seed(site)
-	if err := os.WriteFile(filepath.Join(site.Path, ".lerd.yaml"), []byte("framework: acme\ninstances:\n  ap: {}\n  eu: {}\n  us:\n    db: {database: shop_us}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	w.Adopt(site.Name, "ap")
-	if changed, err := w.Apply(&site); changed || err != nil || len(steps) > 0 {
-		t.Errorf("changed=%v err=%v steps=%v, want the adopted edit left alone", changed, err, steps)
-	}
-}
-
-// A pull that lands beside lerd instance add, in the same pass, is still
-// applied: only the instance lerd adds is left to it.
-func TestInstanceWatch_appliesAnEditBesideTheAdoptedInstance(t *testing.T) {
-	site := isolateInstanceSite(t)
-	swapMgr(t, &exactListMgr{})
-	stubFPMEnsure(t)
-	prevApply, prevRun, prevCreate := applyInstanceChangeFn, ensureServiceRunning, createDatabase
-	t.Cleanup(func() { applyInstanceChangeFn, ensureServiceRunning, createDatabase = prevApply, prevRun, prevCreate })
-	var steps []string
-	applyInstanceChangeFn = func(*config.Site) error { steps = append(steps, "apply"); return nil }
-	ensureServiceRunning = func(string) error { return nil }
-	createDatabase = func(svc, name string) (bool, error) { steps = append(steps, "db "+svc+"/"+name); return true, nil }
-
-	var w InstanceWatch
-	w.Seed(site)
-	// lerd instance add apac, while a pull removes eu.
-	if err := os.WriteFile(filepath.Join(site.Path, ".lerd.yaml"), []byte("framework: acme\ninstances:\n  apac: {}\n  us:\n    db: {database: shop_us}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	w.Adopt(site.Name, "apac")
-	if changed, err := w.Apply(&site); !changed || err != nil {
-		t.Fatalf("changed=%v err=%v, want eu's removal applied", changed, err)
-	}
-	if want := []string{"apply"}; !slices.Equal(steps, want) {
-		t.Errorf("steps = %v, want the removal served and nothing made for apac", steps)
-	}
-	if changed, _ := w.Apply(&site); changed {
-		t.Error("a second pass applied the edit again")
-	}
-}
-
 // A change to the checkout's .env alone rewrites each instance's values, whose
 // DATABASE_URL carries the rest of the connection, before the workers restart.
 func TestInstanceWatch_refreshesValuesFromTheCheckoutsEnv(t *testing.T) {

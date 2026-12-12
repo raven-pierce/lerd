@@ -1978,8 +1978,8 @@ Runs on demo as phase 5 leaves it, on MySQL. It adds the instances `eu` and
 - [ ] A worktree on its own database gets back a copy of an instance's
       database that was dropped and left out of the registry, on the
       watcher's next pass
-- [ ] After a `lerd instance add` that failed, with the watcher stopped, one
-      `lerd setup` serves the instance at `<branch>.<instance>.<site>`
+- [ ] A `lerd instance add` whose migration fails warns, keeps the instance
+      served, and `lerd setup` then migrates it
 - [ ] `lerd worktree remove` stops the worktree's instance queues and removes
       their units
 - [ ] `lerd instance remove` stops serving the instance, and without a

@@ -30,14 +30,14 @@ export async function addInstance(
   name: string,
   database: string = '',
   onLine: (line: string) => void = () => {}
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; warnings?: string[] }> {
   const db = database ? `&database=${encodeURIComponent(database)}` : '';
-  let result: { ok: boolean; error?: string } = { ok: false, error: m.common_requestFailed() };
+  let result: { ok: boolean; error?: string; warnings?: string[] } = { ok: false, error: m.common_requestFailed() };
   try {
     await streamSteps(
       `/api/sites/${encodeURIComponent(site.domain)}/instance:add?name=${encodeURIComponent(name)}${db}`,
       (ev) => {
-        if (ev.done) result = { ok: Boolean(ev.ok), error: ev.error };
+        if (ev.done) result = { ok: Boolean(ev.ok), error: ev.error, warnings: ev.warnings };
         else if (ev.line) onLine(ev.line);
       }
     );

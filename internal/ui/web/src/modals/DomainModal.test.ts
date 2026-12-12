@@ -49,6 +49,28 @@ describe('DomainModal instances', () => {
     expect(addInstance).toHaveBeenCalledWith(plain, 'eu', 'acme_europe', expect.any(Function));
   });
 
+  // A failed migration warns and the add still succeeds, so its lines stay to read why.
+  it('keeps the add\'s log when it warned, and clears it when it did not', async () => {
+    addInstance.mockImplementationOnce((async (_s: Site, _n: string, _d: string, onLine: (l: string) => void) => {
+      onLine('[WARN] setup failed: php artisan migrate: exit status 1');
+      return { ok: true, warnings: ['[WARN] setup failed: php artisan migrate: exit status 1'] };
+    }) as never);
+    render(DomainModal, { props: { site: plain, focusInstances: true } });
+    await fireEvent.input(screen.getByLabelText('name'), { target: { value: 'zz' } });
+    await fireEvent.click(screen.getByText('Add instance'));
+    await screen.findByText('Instance added');
+    expect(screen.getByText(/setup failed: php artisan migrate/)).toBeTruthy();
+
+    addInstance.mockImplementationOnce((async (_s: Site, _n: string, _d: string, onLine: (l: string) => void) => {
+      onLine('migrated eu');
+      return { ok: true };
+    }) as never);
+    await fireEvent.input(screen.getByLabelText('name'), { target: { value: 'eu' } });
+    await fireEvent.click(screen.getByText('Add instance'));
+    await waitFor(() => expect(screen.getByLabelText('name')).toHaveProperty('value', ''));
+    expect(screen.queryByText('migrated eu')).toBeNull();
+  });
+
   it('lists each instance with its domain and database, and removes one', async () => {
     render(DomainModal, { props: { site: withInstances } });
     expect(toggle().getAttribute('aria-checked')).toBe('true');

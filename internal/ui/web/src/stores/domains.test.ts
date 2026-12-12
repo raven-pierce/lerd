@@ -26,10 +26,10 @@ describe('domains store', () => {
     const site = { domain: 'acme.test' } as unknown as import('./sites').Site;
 
     const lines: string[] = [];
-    expect(await addInstance(site, 'eu', 'acme_europe', (l) => lines.push(l))).toEqual({ ok: true, error: undefined });
+    expect(await addInstance(site, 'eu', 'acme_europe', (l) => lines.push(l))).toEqual({ ok: true, error: undefined, warnings: undefined });
     expect(lines).toEqual(['migrating eu', 'added instance eu']);
     expect(urls[0]).toMatch(/\/api\/sites\/acme\.test\/instance:add\?name=eu&database=acme_europe$/);
-    expect(await addInstance(site, 'zz')).toEqual({ ok: false, error: 'migrate: failed' });
+    expect(await addInstance(site, 'zz')).toEqual({ ok: false, error: 'migrate: failed', warnings: undefined });
   });
 
   it('addDomain posts to /domain:add with name', async () => {

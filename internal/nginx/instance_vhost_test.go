@@ -167,8 +167,8 @@ func TestVhostDrift_reportsAMissingInstanceVhost(t *testing.T) {
 	readConf(t, path)
 }
 
-// A worktree serves each instance too, so one setup after a failed add is told
-// to run, and brings it back, when the worktree's vhost of an instance is missing.
+// A worktree serves each instance too, so one setup is told to run, and brings
+// it back, when the worktree's vhost of an instance is missing.
 func TestMissingInstanceVhost_coversWorktrees(t *testing.T) {
 	confD := setupConfD(t)
 	site := instanceSite(t, twoInstances)

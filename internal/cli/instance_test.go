@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -40,17 +41,16 @@ func TestApplyInstanceChange_keepsAPausedSitePaused(t *testing.T) {
 	}
 }
 
-// lerd instance add makes the instance's database and runs its default-on
-// per_instance setup before it serves the domain and starts the workers, and a
-// failed setup stops it there with the workers down.
-func TestRunInstanceAdd_setsUpBeforeServingAndWorkers(t *testing.T) {
+// lerd instance add makes the instance's database, serves it, and runs its
+// default-on per_instance setup before it starts the workers. A failed setup
+// warns, points at lerd setup, and keeps the instance served with its workers.
+func TestRunInstanceAdd_servesThenSetsUpBeforeWorkers(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		setupErr error
-		want     []string
 	}{
-		{"setup passes", nil, []string{"adopted acme ap", "db mysql/acme_ap", "setup ap", "apply", "worker ap queue"}},
-		{"setup fails", errors.New("migrate failed"), []string{"adopted acme ap", "db mysql/acme_ap", "setup ap"}},
+		{"setup passes", nil},
+		{"setup fails", errors.New("migrate failed")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			site := isolateInstanceSite(t)
@@ -65,11 +65,10 @@ func TestRunInstanceAdd_setsUpBeforeServingAndWorkers(t *testing.T) {
 			}
 			t.Chdir(site.Path)
 			var steps []string
-			prevRun, prevDB, prevSetup, prevApply, prevWorker, prevAdopt := ensureServiceRunning, createDatabase, instanceSetupFn, applyInstanceChangeFn, startInstanceWorkerFn, instancesAppliedFn
+			prevRun, prevDB, prevSetup, prevApply, prevWorker := ensureServiceRunning, createDatabase, instanceSetupFn, applyInstanceChangeFn, startInstanceWorkerFn
 			t.Cleanup(func() {
-				ensureServiceRunning, createDatabase, instanceSetupFn, applyInstanceChangeFn, startInstanceWorkerFn, instancesAppliedFn = prevRun, prevDB, prevSetup, prevApply, prevWorker, prevAdopt
+				ensureServiceRunning, createDatabase, instanceSetupFn, applyInstanceChangeFn, startInstanceWorkerFn = prevRun, prevDB, prevSetup, prevApply, prevWorker
 			})
-			instancesAppliedFn = func(site, inst string) { steps = append(steps, "adopted "+site+" "+inst) }
 			ensureServiceRunning = func(string) error { return nil }
 			createDatabase = func(svc, name string) (bool, error) { steps = append(steps, "db "+svc+"/"+name); return true, nil }
 			instanceSetupFn = func(_ *config.Site, name string) error { steps = append(steps, "setup "+name); return c.setupErr }
@@ -79,12 +78,27 @@ func TestRunInstanceAdd_setsUpBeforeServingAndWorkers(t *testing.T) {
 				return nil
 			}
 
-			err := runInstanceAdd("ap", config.InstanceConfig{})
-			if (err != nil) != (c.setupErr != nil) {
-				t.Fatalf("err = %v, want an error only when setup fails", err)
+			resolved, err := resolveSiteForCwd()
+			if err != nil {
+				t.Fatal(err)
 			}
-			if !slices.Equal(steps, c.want) {
-				t.Errorf("steps = %v, want %v", steps, c.want)
+			var log bytes.Buffer
+			warnings, err := AddInstance(resolved, "ap", config.InstanceConfig{}, &log)
+			if err != nil {
+				t.Fatalf("err = %v, want the add to keep the instance and warn instead", err)
+			}
+			if want := []string{"db mysql/acme_ap", "apply", "setup ap", "worker ap queue"}; !slices.Equal(steps, want) {
+				t.Errorf("steps = %v, want %v", steps, want)
+			}
+			var want []string
+			if c.setupErr != nil {
+				want = []string{"[WARN] setup failed: migrate failed"}
+			}
+			if !slices.Equal(warnings, want) || (c.setupErr != nil) != strings.Contains(log.String(), "rerun 'lerd setup'") {
+				t.Errorf("warnings = %q, want %q, and a pointer at lerd setup only when setup fails:\n%s", warnings, want, log.String())
+			}
+			if proj, _ := os.ReadFile(filepath.Join(site.Path, ".lerd.yaml")); !strings.Contains(string(proj), "ap:") {
+				t.Error("the instance is no longer in .lerd.yaml")
 			}
 		})
 	}
@@ -171,8 +185,8 @@ func linkedSite(t *testing.T, dir string) config.Site {
 	return plan.Site
 }
 
-// An instance that a failed lerd instance add declared but never served leaves
-// the registration as it was, yet lerd setup must still link to serve it.
+// An instance declared while the watcher was not running leaves the registration
+// as it was, yet lerd setup must still link to serve it.
 func TestSettledRegistration_anUnservedInstanceIsNotSettled(t *testing.T) {
 	site := linkedSite(t, isolateInstanceSite(t).Path)
 	if _, settled := settledRegistration(site.Path); !settled {

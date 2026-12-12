@@ -14,6 +14,8 @@ export interface BranchSwitchEvent {
   stash?: StashKept;
   // A pull's code moved, so it can be undone.
   moved?: boolean;
+  // Steps that failed without failing the action, such as an add's migration.
+  warnings?: string[];
 }
 
 export interface StashKept {
@@ -38,8 +40,8 @@ export async function streamSteps(url: string, onEvent: (e: BranchSwitchEvent) =
       return;
     }
     try {
-      const r = JSON.parse(data) as { ok?: boolean; error?: string; snapshot?: string; stash?: StashKept; moved?: boolean };
-      onEvent({ done: true, ok: Boolean(r.ok), error: r.error, snapshot: r.snapshot || undefined, stash: r.stash, moved: r.moved });
+      const r = JSON.parse(data) as { ok?: boolean; error?: string; snapshot?: string; stash?: StashKept; moved?: boolean; warnings?: string[] };
+      onEvent({ done: true, ok: Boolean(r.ok), error: r.error, snapshot: r.snapshot || undefined, stash: r.stash, moved: r.moved, warnings: r.warnings });
     } catch {
       onEvent({ done: true, ok: false, error: 'bad done payload' });
     }

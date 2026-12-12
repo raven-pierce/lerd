@@ -4724,13 +4724,20 @@ func handleSiteAction(w http.ResponseWriter, r *http.Request) {
 			inst := config.InstanceConfig{DB: config.ProjectDB{Database: r.URL.Query().Get("database")}}
 			// A copy taken after the match, so the closure reads the checked name.
 			checked := name
+			// A failed setup step warns and the add still succeeds, so the warnings
+			// go in the done event, as a worktree add's do, for the modal to keep.
+			var warnings []string
 			streamSteps(w, func(out io.Writer) (string, error) {
 				if !feedbackStreaming.CompareAndSwap(false, true) {
 					return "", errors.New(errFeedbackBusy)
 				}
 				defer feedbackStreaming.Store(false)
 				defer feedback.Redirect(out)()
-				return "", addInstanceFn(site, checked, inst)
+				var err error
+				warnings, err = addInstanceFn(site, checked, inst, out)
+				return "", err
+			}, func(payload map[string]any) {
+				payload["warnings"] = warnings
 			})
 			return
 		}

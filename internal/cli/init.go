@@ -1327,7 +1327,7 @@ func settledRegistration(cwd string) (config.Site, bool) {
 	if err != nil || !plan.MatchesRegistration(*existing) {
 		return config.Site{}, false
 	}
-	// A failed lerd instance add leaves the registration alone but the instance unserved.
+	// An instance declared while the watcher was not running, as by a pull, has no vhost yet.
 	if webserver.MissingInstanceVhost(*existing) != "" {
 		return config.Site{}, false
 	}
