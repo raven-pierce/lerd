@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import DomainModal from './DomainModal.svelte';
 import type { Site } from '$stores/sites';
+import { accessMode } from '$stores/accessMode';
 
 const { addInstance, removeInstance } = vi.hoisted(() => ({
   addInstance: vi.fn(async () => ({ ok: true })),
@@ -32,6 +33,7 @@ describe('DomainModal instances', () => {
   beforeEach(() => {
     addInstance.mockClear();
     removeInstance.mockClear();
+    accessMode.set({ localControl: true, local: true, lanExposed: false, checked: true });
   });
 
   // An advanced feature: a site without instances keeps the section folded.
@@ -67,5 +69,21 @@ describe('DomainModal instances', () => {
   it('opens on the instance form when the + beside the instances asks for it', () => {
     render(DomainModal, { props: { site: plain, focusInstances: true } });
     expect(document.activeElement).toBe(screen.getByLabelText('name'));
+  });
+
+  // Without full control lerd-ui refuses add and remove, so the section only lists.
+  it('lists the instances without add or remove controls without full control', () => {
+    accessMode.set({ localControl: false, local: false, lanExposed: true, checked: true });
+    render(DomainModal, { props: { site: withInstances } });
+    expect(screen.getByText('us.acme.test')).toBeTruthy();
+    expect(screen.queryByLabelText('Remove us')).toBeNull();
+    expect(screen.queryByLabelText('name')).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Run as separate instances' })).toBeNull();
+  });
+
+  it('hides the section without full control on a site without instances', () => {
+    accessMode.set({ localControl: false, local: false, lanExposed: true, checked: true });
+    render(DomainModal, { props: { site: plain } });
+    expect(screen.queryByText('Run as separate instances')).toBeNull();
   });
 });

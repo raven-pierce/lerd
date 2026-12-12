@@ -443,7 +443,7 @@
               active={instance}
               branch={e.isMain ? '' : e.branch}
               onpick={onInstanceChange}
-              onadd={e.isMain ? () => openDomainModal(site, { instances: true }) : undefined}
+              onadd={e.isMain && $accessMode.localControl ? () => openDomainModal(site, { instances: true }) : undefined}
             />
           {/if}
         </div>
@@ -508,7 +508,7 @@
             active={instance}
             divider={noRepo}
             onpick={onInstanceChange}
-            onadd={() => openDomainModal(site, { instances: true })}
+            onadd={$accessMode.localControl ? () => openDomainModal(site, { instances: true }) : undefined}
           />
         {/if}
       </div>

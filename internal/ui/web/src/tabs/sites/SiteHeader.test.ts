@@ -1,5 +1,5 @@
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import Harness from './SiteHeader.test.svelte';
 import type { Site } from '$stores/sites';
 import { frameworkMarks } from '$stores/frameworkMarks';
@@ -485,6 +485,8 @@ describe('SiteHeader git status poll', () => {
 });
 
 describe('SiteHeader instances', () => {
+  beforeEach(() => accessMode.set({ localControl: true, local: true, lanExposed: false, checked: true }));
+
   const instanceSite = {
     ...worktreeSite,
     tls: true,
@@ -550,6 +552,18 @@ describe('SiteHeader instances', () => {
     expect(getByLabelText('Add an instance')).toBeTruthy();
     await fireEvent.click(getByRole('button', { name: 'us' }));
     expect(onInstanceChange).toHaveBeenCalledWith('us');
+  });
+
+  // Adding an instance is refused off the lerd host without full access, so the + is not offered there.
+  it('offers no + to add an instance without full control', () => {
+    accessMode.set({ localControl: false, local: false, lanExposed: true, checked: true });
+    const noGit = { ...instanceSite, branch: '', worktrees: [] } as unknown as Site;
+    for (const site of [instanceSite, noGit]) {
+      const { getAllByRole, queryByLabelText, unmount } = render(Harness, { props: { site, instance: 'eu' } });
+      expect(getAllByRole('group', { name: 'Instances' })).toHaveLength(1);
+      expect(queryByLabelText('Add an instance')).toBeNull();
+      unmount();
+    }
   });
 
   it('shows no instance strip on a site without instances', () => {
