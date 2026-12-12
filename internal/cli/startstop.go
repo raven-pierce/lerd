@@ -1162,14 +1162,6 @@ func restoreSavedWorker(siteName, sitePath, phpVersion, workerName string, w con
 	return ruledOut
 }
 
-// updateSiteRecord writes one change to a site's record under the registry's
-// lock, so a write another process made since the pass loaded it is kept.
-func updateSiteRecord(name string, edit func(*config.Site)) {
-	if err := config.UpdateSite(name, edit); err != nil {
-		feedback.Warn("%s: updating the site registry: %v", name, err)
-	}
-}
-
 // restoreSiteInfrastructure returns the saved worker units whose rules no
 // longer hold on their site, which it has stopped, so the start pass leaves
 // them down.
@@ -1185,6 +1177,7 @@ func restoreSiteInfrastructure() (ruledOut []string) {
 
 	seenPHP := map[string]bool{}
 	seenSvc := map[string]bool{}
+	dirty := false
 
 	// Backfill framework for all sites (including paused) that were linked
 	// before detection was added.
@@ -1194,7 +1187,7 @@ func restoreSiteInfrastructure() (ruledOut []string) {
 		}
 		if name, ok := config.DetectFrameworkForDir(s.Path); ok {
 			reg.Sites[i].Framework = name
-			updateSiteRecord(s.Name, func(r *config.Site) { r.Framework = name })
+			dirty = true
 		}
 	}
 
@@ -1271,14 +1264,14 @@ func restoreSiteInfrastructure() (ruledOut []string) {
 		if proxy := config.ProjectProxy(s.Path, proj); s.IsHostProxy() && proxy != nil {
 			approved, ok := approvedDevCommand(s.HostCommand, proxy.Command, proj)
 			if approved != s.HostCommand {
-				updateSiteRecord(s.Name, func(r *config.Site) { r.HostCommand = approved })
+				dirty = true
 			}
 			s.HostCommand, reg.Sites[i].HostCommand = approved, approved
 			if !ok {
 				feedback.Warn("%s: dev command in .lerd.yaml changed since link; not auto-starting. Run `lerd link` to review and approve.", s.Name)
 			} else if moved := !containsString(s.IdleSuspendedWorkers, hostProxyWorkerName) && settleDevServerPort(&s, proxy); moved {
+				// reg is saved at the end of the pass, so it has to agree.
 				reg.Sites[i].HostPort, reg.Sites[i].HostPortMovedFrom = s.HostPort, s.HostPortMovedFrom
-				updateSiteRecord(s.Name, func(r *config.Site) { r.HostPort, r.HostPortMovedFrom = s.HostPort, s.HostPortMovedFrom })
 				if w, ok := hostProxyWorker(liveProxy(s, proxy)); ok {
 					restoreWorker(s.Name, s.Path, "", hostProxyWorkerName, w)
 				}
@@ -1374,6 +1367,10 @@ func restoreSiteInfrastructure() (ruledOut []string) {
 			}
 		}
 	}
+	if dirty {
+		config.SaveSites(reg) //nolint:errcheck
+	}
+
 	// Restore unit files for standalone custom services (installed globally via
 	// `lerd service add`) whose config exists in ~/.config/lerd/services/ but
 	// whose unit file (plist on macOS, quadlet on Linux) is missing — e.g. after

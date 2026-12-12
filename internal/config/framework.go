@@ -551,16 +551,12 @@ func (f *Framework) SetupSteps(dir string, sel SetupSelection) []FrameworkSetupC
 		if sc.Check != nil && !MatchesRule(dir, *sc.Check) {
 			continue
 		}
-		if sel.takes(sc) {
-			out = append(out, sc)
+		if (sel != SetupOffered && !sc.Default) || (sel == SetupNewInstance && !sc.PerInstance) {
+			continue
 		}
+		out = append(out, sc)
 	}
 	return out
-}
-
-// takes reports whether sel takes the step, whatever its check.
-func (sel SetupSelection) takes(sc FrameworkSetupCmd) bool {
-	return (sel == SetupOffered || sc.Default) && (sel != SetupNewInstance || sc.PerInstance)
 }
 
 // ServiceSuggestion is a service preset a definition suggests, with the reason

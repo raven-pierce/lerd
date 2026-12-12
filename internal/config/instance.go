@@ -190,8 +190,8 @@ func DeclaredInstanceNames(dir string) []string {
 }
 
 // WorkerInstances lists the instances that run a worker, by their workers:
-// lists less any pending or that a conflicting worker supersedes. ok is false
-// when the worker runs once for the site: it is not per instance, or there are none.
+// lists less any that a conflicting worker supersedes. ok is false when the
+// worker runs once for the site: it is not per instance, or there are none.
 func (s *Site) WorkerInstances(name string, w FrameworkWorker) (insts []Instance, ok bool) {
 	if !w.IsPerInstance() {
 		return nil, false
@@ -206,9 +206,8 @@ func (s *Site) WorkerInstancesAmong(all []Instance, name string, w FrameworkWork
 	if !w.IsPerInstance() || len(all) == 0 {
 		return nil, false
 	}
-	pending := s.pendingInstances()
 	for _, inst := range all {
-		if inst.RunsWorker(name) && !s.supersededOn(inst, name) && !slices.Contains(pending, inst.Name) {
+		if inst.RunsWorker(name) && !s.supersededOn(inst, name) {
 			insts = append(insts, inst)
 		}
 	}
@@ -216,8 +215,8 @@ func (s *Site) WorkerInstancesAmong(all []Instance, name string, w FrameworkWork
 }
 
 // WorktreeWorkerInstances is WorkerInstances for a worktree that runs the worker:
-// a worktree keeps its own list, so every instance runs it there but a pending
-// one, or one whose own workers: list leaves it out.
+// a worktree keeps its own list, so every instance runs it there but one whose
+// own workers: list leaves it out.
 func (s *Site) WorktreeWorkerInstances(name string, w FrameworkWorker) (insts []Instance, ok bool) {
 	if !w.IsPerInstance() {
 		return nil, false
@@ -227,9 +226,8 @@ func (s *Site) WorktreeWorkerInstances(name string, w FrameworkWorker) (insts []
 		return nil, false
 	}
 	proj, _ := LoadProjectConfig(s.Path)
-	pending := s.pendingInstances()
 	for _, inst := range all {
-		if own := proj.Instances[inst.Name].Workers; (own != nil && !slices.Contains(*own, name)) || slices.Contains(pending, inst.Name) {
+		if own := proj.Instances[inst.Name].Workers; own != nil && !slices.Contains(*own, name) {
 			continue
 		}
 		if !s.supersededOn(inst, name) {
@@ -344,173 +342,6 @@ func InstanceDBTargets(dir string) []DBTarget {
 // RunsWorker reports whether the instance runs the named worker.
 func (i Instance) RunsWorker(name string) bool {
 	return slices.Contains(i.Workers, name)
-}
-
-// NewInstanceSetup is the setup a new instance runs before lerd serves it, the
-// definition's default per_instance steps.
-func (s *Site) NewInstanceSetup() []FrameworkSetupCmd {
-	name := s.Framework
-	if name == "" {
-		name, _ = DetectFrameworkForDir(s.Path)
-	}
-	fw, ok := GetFrameworkForDir(name, s.Path)
-	if !ok {
-		return nil
-	}
-	return fw.SetupSteps(s.Path, SetupNewInstance)
-}
-
-// MarkInstancePending records that the site's instance has not passed its
-// setup yet, so lerd neither serves it nor starts its workers.
-func MarkInstancePending(site, instance string) error {
-	return editPendingInstances(site, func(p []string) []string { return appendMissing(p, []string{instance}) })
-}
-
-// ClearInstancePending drops the site's instances from the pending ones, and
-// reports whether any was pending.
-func ClearInstancePending(site string, instances ...string) (cleared bool, err error) {
-	err = editPendingInstances(site, func(p []string) []string {
-		cleared = slices.ContainsFunc(p, func(n string) bool { return slices.Contains(instances, n) })
-		return slices.DeleteFunc(p, func(n string) bool { return slices.Contains(instances, n) })
-	})
-	return cleared, err
-}
-
-// KeepPendingInstances drops each pending instance the site no longer
-// declares, so one declared again later is set up anew.
-func KeepPendingInstances(site string, declared []string) error {
-	return editPendingInstances(site, func(p []string) []string {
-		return slices.DeleteFunc(p, func(n string) bool { return !slices.Contains(declared, n) })
-	})
-}
-
-// editPendingInstances rewrites only the site's pending instances under the
-// write lock; an unregistered site has no vhosts to keep an instance out of.
-func editPendingInstances(site string, edit func([]string) []string) error {
-	unlock, err := lockSites()
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	reg, err := loadSitesFresh()
-	if err != nil {
-		return err
-	}
-	i := slices.IndexFunc(reg.Sites, func(s Site) bool { return s.Name == site })
-	if i < 0 {
-		return nil
-	}
-	p := edit(slices.Clone(reg.Sites[i].PendingInstances))
-	if slices.Equal(p, reg.Sites[i].PendingInstances) {
-		return nil
-	}
-	if len(p) == 0 {
-		p = nil
-	}
-	reg.Sites[i].PendingInstances = p
-	return SaveSites(reg)
-}
-
-// pendingInstances is the registry's record of the site's pending instances,
-// not the caller's copy, which may predate a mark.
-func (s *Site) pendingInstances() []string {
-	reg, err := FindSite(s.Name)
-	if err != nil {
-		return nil
-	}
-	return reg.PendingInstances
-}
-
-// ReadyInstances is insts less those whose setup has not passed yet.
-func (s *Site) ReadyInstances(insts []Instance) []Instance {
-	pending := s.pendingInstances()
-	return slices.DeleteFunc(insts, func(i Instance) bool { return slices.Contains(pending, i.Name) })
-}
-
-// InstancePending reports whether the site's instance has not passed its setup.
-func (s *Site) InstancePending(name string) bool {
-	return slices.Contains(s.pendingInstances(), name)
-}
-
-// OnInstancesReady, when set, serves the site's instances once one passed its
-// setup; cli wires it, as serving them rewrites the vhosts and reloads nginx.
-var OnInstancesReady func(site *Site) error
-
-// InstanceSetupPass is one setup pass over a checkout of the site, lerd setup's,
-// MCP's or instance add's. In the main checkout, a pending instance that passes
-// each step of the pass that a new instance needs is no longer pending, and is served.
-type InstanceSetupPass struct {
-	site   *Site
-	main   bool
-	need   []string
-	passed map[string][]string
-}
-
-// StartInstanceSetupPass starts a pass of steps over the site's checkout at dir.
-// One in the main checkout with no step a new instance needs serves each
-// declared pending instance at once, as nothing is left for it to pass.
-func (s *Site) StartInstanceSetupPass(dir string, steps []FrameworkSetupCmd) (*InstanceSetupPass, error) {
-	p := &InstanceSetupPass{site: s, main: SamePath(dir, s.Path), passed: map[string][]string{}}
-	for _, sc := range steps {
-		if SetupNewInstance.takes(sc) {
-			p.need = append(p.need, sc.Label)
-		}
-	}
-	if !p.main || len(p.need) > 0 {
-		return p, nil
-	}
-	insts, _ := s.Instances()
-	names := make([]string, 0, len(insts))
-	for _, inst := range insts {
-		names = append(names, inst.Name)
-	}
-	return p, p.serve(ClearInstancePending(s.Name, names...))
-}
-
-// RunStep runs a setup step as RunSetupStep does, then serves each instance
-// that it left with every step it needs passed in this pass.
-func (p *InstanceSetupPass) RunStep(sc FrameworkSetupCmd, run func(instance string) error) error {
-	ready := false
-	err := p.site.RunSetupStep(sc, func(instance string) error {
-		if err := run(instance); err != nil || instance == "" {
-			return err
-		}
-		cleared, err := p.passedAs(sc, instance)
-		ready = ready || cleared
-		return err
-	})
-	return p.serve(ready, err)
-}
-
-// RunStepAs runs a per_instance step as the one instance, as instance add does,
-// then serves it once it passed every step it needs in this pass.
-func (p *InstanceSetupPass) RunStepAs(sc FrameworkSetupCmd, instance string, run func() error) error {
-	if err := run(); err != nil {
-		return err
-	}
-	return p.serve(p.passedAs(sc, instance))
-}
-
-// passedAs records that the instance passed the step, and in the main checkout
-// clears its mark once it passed every step it needs, reporting whether it did.
-func (p *InstanceSetupPass) passedAs(sc FrameworkSetupCmd, instance string) (bool, error) {
-	if !p.main {
-		return false, nil
-	}
-	p.passed[instance] = append(p.passed[instance], sc.Label)
-	if slices.ContainsFunc(p.need, func(l string) bool { return !slices.Contains(p.passed[instance], l) }) {
-		return false, nil
-	}
-	return ClearInstancePending(p.site.Name, instance)
-}
-
-// serve serves the site's instances when one became ready, and joins any
-// failure to err.
-func (p *InstanceSetupPass) serve(ready bool, err error) error {
-	if ready && OnInstancesReady != nil {
-		err = errors.Join(err, OnInstancesReady(p.site))
-	}
-	return err
 }
 
 // RunSetupStep calls run once for the checkout, with no instance, or for a
@@ -857,15 +688,7 @@ func (s *Site) AddInstance(name string, inst InstanceConfig) error {
 	if err := s.instanceUnitsFree(all, s.worktreeCheckouts(), s.otherSitesUnits(false), true); err != nil {
 		return err
 	}
-	// Recorded first, so no process serves it or starts its workers before its setup.
-	if err := MarkInstancePending(s.Name, name); err != nil {
-		return err
-	}
-	if err := SaveProjectConfig(s.Path, cfg); err != nil {
-		_, _ = ClearInstancePending(s.Name, name)
-		return err
-	}
-	return nil
+	return SaveProjectConfig(s.Path, cfg)
 }
 
 // InstanceDomainsFree refuses an instance whose domain a site serves, its own

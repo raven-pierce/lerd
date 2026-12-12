@@ -129,6 +129,9 @@ func AddInstance(site *config.Site, name string, inst config.InstanceConfig) err
 	if err := instanceSetupFn(site, name); err != nil {
 		return fmt.Errorf("instance %s is in .lerd.yaml, but its setup failed, so lerd neither serves it nor starts its workers; fix the failure and run 'lerd setup', which sets it up, serves it and starts its workers: %w", name, err)
 	}
+	if err := applyInstanceChangeFn(site); err != nil {
+		return err
+	}
 	added, err := site.Instance(name)
 	if err != nil {
 		return err
@@ -216,40 +219,16 @@ func instanceAdded(site *config.Site, name string) {
 }
 
 // runInstanceSetup runs the framework's per_instance setup steps that are on
-// by default, such as a migration, as the new instance, which serves it once
-// they all passed.
+// by default, such as a migration, as the new instance.
 func runInstanceSetup(site *config.Site, name string) error {
-	steps := site.NewInstanceSetup()
-	pass, err := site.StartInstanceSetupPass(site.Path, steps)
-	if err != nil {
-		return err
-	}
 	tplCtx := sitetpl.ForSite(site)
-	for _, sc := range steps {
+	for _, sc := range frameworkForSetup(site, site.Path).SetupSteps(site.Path, config.SetupNewInstance) {
 		feedback.Line(sc.Label)
-		if err := pass.RunStepAs(sc, name, func() error {
-			return runSetupStepAs(site.Path, sitetpl.Apply(sc.Command, tplCtx), name)
-		}); err != nil {
+		if err := runSetupStepAs(site.Path, sitetpl.Apply(sc.Command, tplCtx), name); err != nil {
 			return fmt.Errorf("%s: %w", sc.Label, err)
 		}
 	}
 	return nil
-}
-
-// forgetUndeclaredPending drops the pending record of each instance the site's
-// .lerd.yaml no longer declares. A refused set is left alone.
-func forgetUndeclaredPending(site *config.Site) {
-	insts, err := site.Instances()
-	if err != nil {
-		return
-	}
-	names := make([]string, 0, len(insts))
-	for _, inst := range insts {
-		names = append(names, inst.Name)
-	}
-	if err := config.KeepPendingInstances(site.Name, names); err != nil {
-		feedback.Warn("%v", err)
-	}
 }
 
 // instancesAppliedFn is activityping.InstancesApplied; a seam for tests.
@@ -476,9 +455,6 @@ func instanceRemoved(site *config.Site, name string, listed []string) {
 		}
 	}
 	dropInstanceEnv(site.Name, keep)
-	if _, err := config.ClearInstancePending(site.Name, name); err != nil {
-		feedback.Warn("%v", err)
-	}
 	stopInstanceWorkers(site, name, listed)
 }
 
@@ -681,7 +657,3 @@ func sameServedInstance(a, b config.Instance) bool {
 
 // applyInstanceChangeFn is applyInstanceChange; a seam so tests skip nginx.
 var applyInstanceChangeFn = applyInstanceChange
-
-func init() {
-	config.OnInstancesReady = func(site *config.Site) error { return applyInstanceChangeFn(site) }
-}

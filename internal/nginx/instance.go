@@ -14,14 +14,14 @@ import (
 	gitpkg "github.com/geodro/lerd/internal/git"
 )
 
-// servedInstances is the site's instances less those still pending their setup,
-// or none when it declares none or lerd refused them, as the link summary said.
+// servedInstances is the site's instances, or none when it declares none or
+// lerd refused them, which the link summary has already reported.
 func servedInstances(site config.Site) []config.Instance {
 	insts, err := site.Instances()
 	if err != nil {
 		return nil
 	}
-	return site.ReadyInstances(insts)
+	return insts
 }
 
 // renderServedFPMVhost renders what the site's own domain serves: the app, or

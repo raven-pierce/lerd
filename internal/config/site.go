@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -165,10 +164,6 @@ type Site struct {
 	// PausedWorktreeWorkers records, per worktree unit-slug base, the workers a
 	// pause stopped there, for unpause to restart alongside PausedWorkers.
 	PausedWorktreeWorkers map[string][]string `yaml:"paused_worktree_workers,omitempty"`
-
-	// PendingInstances names the instances whose setup has not passed yet;
-	// lerd neither serves them nor starts their workers.
-	PendingInstances []string `yaml:"setup_pending_instances,omitempty"`
 }
 
 // IsGroupMain returns true when the site owns a group's base domain: it has a
@@ -372,7 +367,6 @@ type siteYAML struct {
 	IdleSuspendedWorkers  []string            `yaml:"idle_suspended_workers,omitempty"`
 	WorktreeIdleSuspended map[string][]string `yaml:"worktree_idle_suspended,omitempty"`
 	PausedWorktreeWorkers map[string][]string `yaml:"paused_worktree_workers,omitempty"`
-	PendingInstances      []string            `yaml:"setup_pending_instances,omitempty"`
 }
 
 func (s Site) toYAML() siteYAML {
@@ -423,7 +417,6 @@ func (s Site) toYAML() siteYAML {
 		IdleSuspendedWorkers:  s.IdleSuspendedWorkers,
 		WorktreeIdleSuspended: s.WorktreeIdleSuspended,
 		PausedWorktreeWorkers: s.PausedWorktreeWorkers,
-		PendingInstances:      s.PendingInstances,
 	}
 }
 
@@ -479,7 +472,6 @@ func (sy siteYAML) toSite() Site {
 		IdleSuspendedWorkers:  sy.IdleSuspendedWorkers,
 		WorktreeIdleSuspended: sy.WorktreeIdleSuspended,
 		PausedWorktreeWorkers: sy.PausedWorktreeWorkers,
-		PendingInstances:      sy.PendingInstances,
 	}
 }
 
@@ -614,7 +606,6 @@ func cloneSiteRegistry(in *SiteRegistry) *SiteRegistry {
 		}
 		cp.WorktreeIdleSuspended = cloneWorkerMap(s.WorktreeIdleSuspended)
 		cp.PausedWorktreeWorkers = cloneWorkerMap(s.PausedWorktreeWorkers)
-		cp.PendingInstances = slices.Clone(s.PendingInstances)
 		if s.WorktreePublicPorts != nil {
 			cp.WorktreePublicPorts = make(map[string]int, len(s.WorktreePublicPorts))
 			for k, v := range s.WorktreePublicPorts {
@@ -737,8 +728,6 @@ func AddSite(site Site) error {
 			case site.FrankenPHPHostPort == 0:
 				site.FrankenPHPHostPort = s.FrankenPHPHostPort
 			}
-			// Only an instance's setup changes what it is pending on.
-			site.PendingInstances = s.PendingInstances
 			reg.Sites[i] = site
 			return SaveSites(reg)
 		}
@@ -883,30 +872,6 @@ func IgnoreSite(name string) error {
 		}
 	}
 	return fmt.Errorf("site %q not found", name)
-}
-
-// UpdateSite applies edit to the named site's record under the write lock, read
-// fresh, so the edit never writes back another field it did not change.
-func UpdateSite(name string, edit func(*Site)) error {
-	unlock, err := lockSites()
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	reg, err := loadSitesFresh()
-	if err != nil {
-		return err
-	}
-	i := slices.IndexFunc(reg.Sites, func(s Site) bool { return s.Name == name })
-	if i < 0 {
-		return fmt.Errorf("site %q not found", name)
-	}
-	was := cloneSiteRegistry(&SiteRegistry{Sites: reg.Sites[i : i+1]}).Sites[0]
-	edit(&reg.Sites[i])
-	if reflect.DeepEqual(was, reg.Sites[i]) {
-		return nil
-	}
-	return SaveSites(reg)
 }
 
 // SetSiteIdleSuspendedWorkers atomically updates just a site's idle-suspended

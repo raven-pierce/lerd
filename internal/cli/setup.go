@@ -3,7 +3,6 @@ package cli
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -567,10 +566,7 @@ func planSetupSteps(cwd string, skipOpen bool) []setupStep {
 				steps = append(steps, step)
 			}
 			tplCtx := sitetpl.ForSite(site)
-			offered := fw.SetupSteps(cwd, config.SetupOffered)
-			// Started by the first step that runs, not here, as the dashboard only plans.
-			var pass *config.InstanceSetupPass
-			for _, sc := range offered {
+			for _, sc := range fw.SetupSteps(cwd, config.SetupOffered) {
 				setupCmd := sc
 				setupCmd.Command = sitetpl.Apply(setupCmd.Command, tplCtx)
 				enabled := setupCmd.Default
@@ -578,11 +574,7 @@ func planSetupSteps(cwd string, skipOpen bool) []setupStep {
 					label:   setupCmd.Label,
 					enabled: enabled,
 					run: func() error {
-						var started error
-						if pass == nil {
-							pass, started = site.StartInstanceSetupPass(cwd, offered)
-						}
-						return errors.Join(started, runSetupStep(site, pass, cwd, setupCmd))
+						return runSetupStep(site, cwd, setupCmd)
 					},
 				})
 			}
@@ -810,11 +802,9 @@ func frameworkInstallStep(cwd string, fw *config.Framework) (setupStep, bool) {
 }
 
 // runSetupStep runs a framework setup step in the checkout at cwd, or for a
-// per_instance step on an app with instances once per instance, as that instance,
-// in pass, which serves a pending instance once it passed every step it needs.
-func runSetupStep(site *config.Site, pass *config.InstanceSetupPass, cwd string, sc config.FrameworkSetupCmd) error {
-	forgetUndeclaredPending(site)
-	return pass.RunStep(sc, func(instance string) error {
+// per_instance step on an app with instances once per instance, as that instance.
+func runSetupStep(site *config.Site, cwd string, sc config.FrameworkSetupCmd) error {
+	return site.RunSetupStep(sc, func(instance string) error {
 		if instance == "" {
 			return setupExecFn(cwd, sc.Command)
 		}
