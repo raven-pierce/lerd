@@ -186,6 +186,31 @@ func TestSiteViewFollowsThePickedInstance(t *testing.T) {
 	}
 }
 
+// Picking another instance with the queue log open moves the tail to that
+// instance's queue, rather than streaming the old one or leaving the queue.
+func TestPickingAnInstanceMovesTheOpenWorkerLog(t *testing.T) {
+	m := instanceSiteModel()
+	m.showLogs = true
+	defer m.logTail.Stop()
+	targets := m.currentLogTargets()
+	i := slices.IndexFunc(targets, func(t LogTarget) bool { return t.ID == "lerd-queue-shop-eu" })
+	if i < 0 {
+		t.Fatalf("no eu queue target in %+v", targets)
+	}
+	m.logCursor = i
+	m.logTail.Start(targets[i])
+
+	if cmd := m.cycleSiteInstance(1); cmd == nil {
+		t.Fatal("picking us should start a new tail")
+	}
+	if got := m.logTail.Source(); got != "lerd-queue-shop-us" {
+		t.Fatalf("after i the log should tail us's queue, got %q", got)
+	}
+	if m.currentLogTargets()[m.logCursor].ID != "lerd-queue-shop-us" {
+		t.Errorf("the cursor should stay on the queue log, at %d", m.logCursor)
+	}
+}
+
 // Toggling a worker the picked instance runs starts that instance's copy only.
 func TestToggleWorkerTargetsThePickedInstance(t *testing.T) {
 	m := instanceSiteModel()

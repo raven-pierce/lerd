@@ -132,15 +132,34 @@ func (m *Model) siteInstances(site *siteinfo.EnrichedSite) []siteinfo.InstanceIn
 }
 
 // cycleSiteInstance picks the next of the site's instances.
-func (m *Model) cycleSiteInstance(delta int) {
+func (m *Model) cycleSiteInstance(delta int) tea.Cmd {
 	site := m.currentSite()
 	cur := m.siteInstance(site)
 	if cur == nil {
-		return
+		return nil
 	}
 	n := len(site.Instances)
 	i := slices.IndexFunc(site.Instances, func(x siteinfo.InstanceInfo) bool { return x.Name == cur.Name })
-	m.instancePick = site.Instances[((i+delta)%n+n)%n].Name
+	return m.pickSiteInstance(site.Instances[((i+delta)%n+n)%n].Name)
+}
+
+// pickSiteInstance follows the named instance, the log tail included: an open
+// worker log moves to the picked instance's copy of the same worker.
+func (m *Model) pickSiteInstance(name string) tea.Cmd {
+	label := m.logTail.Target().Label
+	m.instancePick = name
+	if m.showLogs || m.logsInDetail() {
+		for i, t := range m.currentLogTargets() {
+			if label != "" && t.Label == label {
+				m.logCursor = i
+				if t.ID == m.logTail.Source() {
+					return nil
+				}
+				return m.logTail.Start(t)
+			}
+		}
+	}
+	return m.syncLogs()
 }
 
 // siteURLDomain is the domain the site view shows and opens: the checkout's,

@@ -906,7 +906,7 @@ func (m *Model) handleMainKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// On a site with instances i walks them; the URL, the workers and the
 		// logs follow the one picked.
 		if m.activeTab == tabSites && m.detailMode == detailSite && len(m.siteInstances(m.currentSite())) > 1 {
-			m.cycleSiteInstance(1)
+			return m, m.cycleSiteInstance(1)
 		}
 		return m, nil
 
@@ -1413,8 +1413,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			if site := m.currentSite(); site != nil {
 				for i, inst := range site.Instances {
 					if zone.Get(fmt.Sprintf("siteinstance:%d", i)).InBounds(msg) {
-						m.instancePick = inst.Name
-						return m, nil
+						return m, m.pickSiteInstance(inst.Name)
 					}
 				}
 			}
