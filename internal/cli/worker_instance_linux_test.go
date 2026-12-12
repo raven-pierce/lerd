@@ -155,10 +155,12 @@ func TestRestoreSiteInfrastructure_restoresAWorkerOnlyAnInstanceLists(t *testing
 
 func stubFPMEnsure(t *testing.T) {
 	t.Helper()
-	write, build, xdebug, start, restart, envDir, reload := writeFPMQuadlet, buildFPMImageTo, ensureXdebugIni, startUnitFn, restartUnitFn, ensureEnvDirFn, podman.DaemonReloadFn
+	write, build, xdebug, start, restart, envDir, reload, running := writeFPMQuadlet, buildFPMImageTo, ensureXdebugIni, startUnitFn, restartUnitFn, ensureEnvDirFn, podman.DaemonReloadFn, containerRunningFn
 	t.Cleanup(func() {
-		writeFPMQuadlet, buildFPMImageTo, ensureXdebugIni, startUnitFn, restartUnitFn, ensureEnvDirFn, podman.DaemonReloadFn = write, build, xdebug, start, restart, envDir, reload
+		writeFPMQuadlet, buildFPMImageTo, ensureXdebugIni, startUnitFn, restartUnitFn, ensureEnvDirFn, podman.DaemonReloadFn, containerRunningFn = write, build, xdebug, start, restart, envDir, reload, running
 	})
+	// Asking podman would fill its running memo, which a later test then reads.
+	containerRunningFn = func(string) (bool, error) { return false, nil }
 	writeFPMQuadlet = func(string) (bool, error) { return false, nil }
 	buildFPMImageTo = func(string, bool, io.Writer) (bool, error) { return false, nil }
 	ensureXdebugIni = func(string) error { return nil }
@@ -585,5 +587,24 @@ func TestLeftOutWorktree_neverTouchesTheInstancesUnit(t *testing.T) {
 	}
 	if len(mgr.units) > 0 || len(mgr.removeServiceCalls) > 0 || len(lc.calls) > 0 {
 		t.Errorf("wrote %v, removed %v, called %v; want instance eu's unit left alone", slices.Sorted(maps.Keys(mgr.units)), mgr.removeServiceCalls, lc.calls)
+	}
+}
+
+// lerd start writes only the fields it changes, under the registry's lock, so a
+// write another process makes during the pass is kept.
+func TestRestoreSiteInfrastructure_keepsARegistryWriteMadeDuringThePass(t *testing.T) {
+	dir := instanceSite(t)
+	acmeFramework(t, dir)
+	swapMgr(t, &unitCaptureMgr{units: map[string]string{}})
+	stubFPMEnsure(t)
+	writeFPMQuadlet = func(string) (bool, error) { return false, config.SetSitePinned("acme", true) }
+
+	restoreSiteInfrastructure()
+	site, err := config.FindSite("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if site.Framework != "acme" || !site.Pinned {
+		t.Errorf("framework = %q, pinned = %v; want the backfilled framework and the pin kept", site.Framework, site.Pinned)
 	}
 }

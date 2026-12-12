@@ -1623,7 +1623,6 @@ func RepairVhosts() []VhostRepair {
 	}
 
 	var repairs []VhostRepair
-	dirty := false
 
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".conf") {
@@ -1703,7 +1702,7 @@ func RepairVhosts() []VhostRepair {
 			}
 			if site.Secured {
 				reg.Sites[i].Secured = false
-				dirty = true
+				_ = config.UpdateSite(site.Name, func(s *config.Site) { s.Secured = false })
 			}
 			repaired = true
 			repairs = append(repairs, VhostRepair{Domain: domain, Reason: "missing-cert"})
@@ -1721,10 +1720,6 @@ func RepairVhosts() []VhostRepair {
 			os.Remove(confPath) //nolint:errcheck
 			repairs = append(repairs, VhostRepair{Domain: domain, Reason: "orphan-ssl"})
 		}
-	}
-
-	if dirty {
-		config.SaveSites(reg) //nolint:errcheck
 	}
 
 	return repairs

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -882,6 +883,30 @@ func IgnoreSite(name string) error {
 		}
 	}
 	return fmt.Errorf("site %q not found", name)
+}
+
+// UpdateSite applies edit to the named site's record under the write lock, read
+// fresh, so the edit never writes back another field it did not change.
+func UpdateSite(name string, edit func(*Site)) error {
+	unlock, err := lockSites()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	reg, err := loadSitesFresh()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(reg.Sites, func(s Site) bool { return s.Name == name })
+	if i < 0 {
+		return fmt.Errorf("site %q not found", name)
+	}
+	was := cloneSiteRegistry(&SiteRegistry{Sites: reg.Sites[i : i+1]}).Sites[0]
+	edit(&reg.Sites[i])
+	if reflect.DeepEqual(was, reg.Sites[i]) {
+		return nil
+	}
+	return SaveSites(reg)
 }
 
 // SetSiteIdleSuspendedWorkers atomically updates just a site's idle-suspended
