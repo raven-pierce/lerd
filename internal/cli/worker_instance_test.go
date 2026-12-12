@@ -54,6 +54,12 @@ func TestCheckWorkerInstance(t *testing.T) {
 			t.Errorf("%s: err = %v, want it to say %q", c.name, err, c.want)
 		}
 	}
+	if err := config.MarkInstancePending("acme", "eu"); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkWorkerInstance(site, dir, "queue", queue, "eu"); err == nil || !strings.Contains(err.Error(), "has not passed its setup") {
+		t.Errorf("pending eu: err = %v, want a refusal that says its setup has not passed", err)
+	}
 }
 
 // instanceWorktree is app acme, a git checkout on a framework with a queue,

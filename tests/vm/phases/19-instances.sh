@@ -271,7 +271,18 @@ else
 fi
 # A failed add stays unserved when adding another instance rewrites the vhosts,
 # and on the watcher's pass after it, since each reads the record in the registry.
+# Its restore runs on exit too, so a check that stops the phase leaves no trace.
 cp .lerd.yaml /tmp/lerd-vm-pending.yaml
+restore_pending() {
+	rm -f database/migrations/2099_01_01_000000_vm_fail.php
+	lerd worker stop queue </dev/null >/dev/null 2>&1
+	lerd instance remove yy </dev/null >/dev/null 2>&1
+	lerd instance remove zz </dev/null >/dev/null 2>&1
+	mysql_q "DROP DATABASE IF EXISTS \`${name//./_}_yy\`; DROP DATABASE IF EXISTS \`${name//./_}_zz\`"
+	cp /tmp/lerd-vm-pending.yaml .lerd.yaml && rm -f /tmp/lerd-vm-pending.yaml
+	lerd link </dev/null >/dev/null 2>&1
+}
+trap 'restore_pending; _summary' EXIT
 cat >database/migrations/2099_01_01_000000_vm_fail.php <<'PHP'
 <?php
 
@@ -292,11 +303,9 @@ rm -f database/migrations/2099_01_01_000000_vm_fail.php
 lerd instance add yy </dev/null >/dev/null 2>&1
 sleep 3
 check "19.31 after a failed lerd instance add, adding another instance still leaves the failed one unserved" bash -c "ls ~/.local/share/lerd/nginx/conf.d | grep -q 'instance-yy' && ! ls ~/.local/share/lerd/nginx/conf.d | grep -q 'instance-zz'"
-lerd instance remove yy </dev/null >/dev/null 2>&1
-lerd instance remove zz </dev/null >/dev/null 2>&1
-mysql_q "DROP DATABASE IF EXISTS \`${name//./_}_yy\`; DROP DATABASE IF EXISTS \`${name//./_}_zz\`"
-cp /tmp/lerd-vm-pending.yaml .lerd.yaml && rm -f /tmp/lerd-vm-pending.yaml
-lerd link </dev/null >/dev/null 2>&1
+check "19.31 [partial] and starting the queue starts none for the failed one" bash -c "lerd worker start queue </dev/null >/dev/null 2>&1; systemctl --user is-active -q 'lerd-queue-$name-yy' && ! systemctl --user is-active -q 'lerd-queue-$name-zz'"
+restore_pending
+trap _summary EXIT
 # The guest calls lerd-ui at its own LAN address, so the request is not from
 # loopback: without full access the host-action gate refuses before any auth.
 lan_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1)}')

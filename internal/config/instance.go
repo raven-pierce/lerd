@@ -190,8 +190,8 @@ func DeclaredInstanceNames(dir string) []string {
 }
 
 // WorkerInstances lists the instances that run a worker, by their workers:
-// lists less any that a conflicting worker supersedes. ok is false when the
-// worker runs once for the site: it is not per instance, or there are none.
+// lists less any pending or that a conflicting worker supersedes. ok is false
+// when the worker runs once for the site: it is not per instance, or there are none.
 func (s *Site) WorkerInstances(name string, w FrameworkWorker) (insts []Instance, ok bool) {
 	if !w.IsPerInstance() {
 		return nil, false
@@ -206,8 +206,9 @@ func (s *Site) WorkerInstancesAmong(all []Instance, name string, w FrameworkWork
 	if !w.IsPerInstance() || len(all) == 0 {
 		return nil, false
 	}
+	pending := s.pendingInstances()
 	for _, inst := range all {
-		if inst.RunsWorker(name) && !s.supersededOn(inst, name) {
+		if inst.RunsWorker(name) && !s.supersededOn(inst, name) && !slices.Contains(pending, inst.Name) {
 			insts = append(insts, inst)
 		}
 	}
@@ -215,8 +216,8 @@ func (s *Site) WorkerInstancesAmong(all []Instance, name string, w FrameworkWork
 }
 
 // WorktreeWorkerInstances is WorkerInstances for a worktree that runs the worker:
-// a worktree keeps its own list, so every instance runs it there but one whose
-// own workers: list leaves it out.
+// a worktree keeps its own list, so every instance runs it there but a pending
+// one, or one whose own workers: list leaves it out.
 func (s *Site) WorktreeWorkerInstances(name string, w FrameworkWorker) (insts []Instance, ok bool) {
 	if !w.IsPerInstance() {
 		return nil, false
@@ -226,8 +227,9 @@ func (s *Site) WorktreeWorkerInstances(name string, w FrameworkWorker) (insts []
 		return nil, false
 	}
 	proj, _ := LoadProjectConfig(s.Path)
+	pending := s.pendingInstances()
 	for _, inst := range all {
-		if own := proj.Instances[inst.Name].Workers; own != nil && !slices.Contains(*own, name) {
+		if own := proj.Instances[inst.Name].Workers; (own != nil && !slices.Contains(*own, name)) || slices.Contains(pending, inst.Name) {
 			continue
 		}
 		if !s.supersededOn(inst, name) {

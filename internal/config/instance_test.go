@@ -1055,3 +1055,25 @@ func TestPendingInstance_outlivesARestartAndAStaleWrite(t *testing.T) {
 		t.Errorf("secured = %v, pending = %v; want the write kept and eu pending", got.Secured, got.PendingInstances)
 	}
 }
+
+// A pending instance runs no worker, on the main checkout or in a worktree, so
+// nothing starts a queue on its empty database before its setup passes.
+func TestSiteWorkerInstances_leaveOutAPendingInstance(t *testing.T) {
+	setConfigDir(t)
+	dir := t.TempDir()
+	writeProjectFile(t, dir, ".lerd.yaml", "workers: [queue]\ninstances:\n  eu: {}\n  us: {}\n")
+	site := Site{Name: "acme", Domains: []string{"acme.test"}, Path: dir}
+	if err := AddSite(site); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkInstancePending("acme", "eu"); err != nil {
+		t.Fatal(err)
+	}
+	for name, list := range map[string]func(string, FrameworkWorker) ([]Instance, bool){
+		"WorkerInstances": site.WorkerInstances, "WorktreeWorkerInstances": site.WorktreeWorkerInstances, "InstancesRunningWorker": site.InstancesRunningWorker,
+	} {
+		if insts, ok := list("queue", FrameworkWorker{}); !ok || !slices.Equal(InstanceNames(insts), []string{"us"}) {
+			t.Errorf("%s = %v (%v), want us alone", name, InstanceNames(insts), ok)
+		}
+	}
+}

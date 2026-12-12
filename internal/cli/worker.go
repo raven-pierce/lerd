@@ -77,6 +77,9 @@ func checkWorkerInstance(site *config.Site, cwd, name string, w config.Framework
 	if _, ok, err := site.ResolveInstance(instance); !ok {
 		return err
 	}
+	if site.InstancePending(instance) {
+		return fmt.Errorf("instance %s has not passed its setup yet, so it runs no worker; run 'lerd setup', which sets it up and serves it", instance)
+	}
 	if !slices.Contains(workerInstances(site.Name, cwd, name, w), instance) {
 		return fmt.Errorf("instance %s does not run %s, its workers: list, or the site's when it has none, leaves it out", instance, name)
 	}
